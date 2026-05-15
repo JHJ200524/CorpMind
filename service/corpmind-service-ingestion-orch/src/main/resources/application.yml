@@ -1,0 +1,46 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: corpmind-service-ingestion-orch
+  datasource:
+    url: ${CORPMIND_PG_URL:jdbc:postgresql://localhost:5432/corpmind}
+    username: ${CORPMIND_PG_USERNAME:corpmind}
+    password: ${CORPMIND_PG_PASSWORD:corpmind}
+    driver-class-name: org.postgresql.Driver
+  data:
+    redis:
+      host: ${CORPMIND_REDIS_HOST:localhost}
+      port: ${CORPMIND_REDIS_PORT:6379}
+      database: 1
+      repositories:
+        enabled: false
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 200MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+corpmind:
+  ingestion-orch:
+    stream-key: ${CORPMIND_INGESTION_STREAM_KEY:corpmind:ingestion:tasks}
+    bucket: ${CORPMIND_MINIO_BUCKET:rag-source-files}
+    minio:
+      endpoint: ${CORPMIND_MINIO_ENDPOINT:http://localhost:9000}
+      access-key: ${CORPMIND_MINIO_ACCESS_KEY:minioadmin}
+      secret-key: ${CORPMIND_MINIO_SECRET_KEY:minioadmin}

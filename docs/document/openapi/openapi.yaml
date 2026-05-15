@@ -1,0 +1,1941 @@
+﻿openapi: "3.0.3"
+info:
+  title: "CorpMind RAG 智能问答系统 API"
+  description: >
+    企业内部 RAG 智能问答系统的 RESTful API 规范。
+
+    本系统采用微服务架构，按职责分为三层：
+
+    - **控制面 (Java)**: Gateway、Chat-BFF、Ingestion-Orch
+    - **数据面 (Python)**: Retrieval-Svc、Agent-Runtime、LLM-Router、Ingestion-Worker
+    - **评测面 (Python)**: Eval-Judge
+
+    ## 认证
+
+    所有 API（除 `/auth/*` 外）需携带 JWT Bearer Token：
+
+    `Authorization: Bearer <jwt_token>`
+
+    ## 约定
+
+    - 所有响应统一包裹在 `{ "code": 0, "message": "ok", "data": ... }` 信封中
+    - 分页参数使用 `page` (默认 1) 和 `page_size` (默认 20，最大 100)
+    - 日期时间格式统一为 ISO 8601 (`2026-05-14T10:30:00+08:00`)
+  version: "1.0.0"
+  contact:
+    name: "CorpMind Team"
+  license:
+    name: "Proprietary"
+
+servers:
+  - url: "http://localhost:8080"
+    description: "Gateway 统一入口（开发环境）"
+  - url: "https://rag-api.corpmind.com"
+    description: "生产环境"
+
+tags:
+  - name: "Auth"
+    description: "认证与授权（Gateway）"
+  - name: "KnowledgeBase"
+    description: "知识库管理（Chat-BFF）"
+  - name: "Document"
+    description: "文档元数据管理（Chat-BFF）"
+  - name: "Ingestion"
+    description: "文档入库任务编排（Ingestion-Orch）"
+  - name: "Conversation"
+    description: "对话会话管理（Chat-BFF）"
+  - name: "Chat"
+    description: "流式对话与 Agent 运行时（Agent-Runtime）"
+  - name: "Retrieval"
+    description: "混合检索（Retrieval-Svc）"
+  - name: "LLM"
+    description: "LLM 路由与模型管理（LLM-Router）"
+  - name: "Feedback"
+    description: "用户反馈收集（Chat-BFF）"
+  - name: "Audit"
+    description: "审计日志查询（Chat-BFF）"
+  - name: "Eval"
+    description: "离线评测（Eval-Judge）"
+  - name: "System"
+    description: "系统健康检查与监控"
+
+paths:
+  # =========================================================================
+  # Auth — Gateway (:8080)
+  # =========================================================================
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: "用户登录"
+      description: "通过用户名密码或企业微信 OAuth2 code 换取 JWT Token。"
+      operationId: "authLogin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/AuthLoginPasswordRequest"
+                - $ref: "#/components/schemas/AuthLoginOAuthRequest"
+      responses:
+        "200":
+          description: "登录成功"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthLoginResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: "刷新 Token"
+      operationId: "authRefresh"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+                  description: "refresh token"
+      responses:
+        "200":
+          description: "Token 刷新成功"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthLoginResponse"
+
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: "获取当前用户信息"
+      operationId: "authMe"
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "当前用户信息"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # =========================================================================
+  # KnowledgeBase — Chat-BFF (:8081)
+  # =========================================================================
+  /api/v1/knowledge-bases:
+    get:
+      tags: [KnowledgeBase]
+      summary: "查询知识库列表"
+      description: "返回当前租户下用户有权限的知识库列表，支持分页与关键词搜索。"
+      operationId: "listKnowledgeBases"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: "keyword"
+          in: query
+          schema: { type: string }
+          description: "按名称或描述模糊搜索"
+        - name: "status"
+          in: query
+          schema:
+            $ref: "#/components/schemas/KnowledgeBaseStatus"
+      responses:
+        "200":
+          description: "分页结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedKnowledgeBase"
+
+    post:
+      tags: [KnowledgeBase]
+      summary: "创建知识库"
+      operationId: "createKnowledgeBase"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KnowledgeBaseCreateRequest"
+      responses:
+        "201":
+          description: "创建成功"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBase"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/knowledge-bases/{kb_id}:
+    get:
+      tags: [KnowledgeBase]
+      summary: "获取知识库详情"
+      operationId: "getKnowledgeBase"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      responses:
+        "200":
+          description: "知识库详情"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBase"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    put:
+      tags: [KnowledgeBase]
+      summary: "更新知识库"
+      operationId: "updateKnowledgeBase"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KnowledgeBaseUpdateRequest"
+      responses:
+        "200":
+          description: "更新成功"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBase"
+
+    delete:
+      tags: [KnowledgeBase]
+      summary: "删除知识库"
+      description: "删除知识库及其关联的所有文档和向量。此操作不可逆。"
+      operationId: "deleteKnowledgeBase"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      responses:
+        "204":
+          description: "删除成功"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/knowledge-bases/{kb_id}/statistics:
+    get:
+      tags: [KnowledgeBase]
+      summary: "获取知识库统计信息"
+      operationId: "getKnowledgeBaseStatistics"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      responses:
+        "200":
+          description: "统计信息"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBaseStatistics"
+
+  # =========================================================================
+  # Document — Chat-BFF (:8081)
+  # =========================================================================
+  /api/v1/knowledge-bases/{kb_id}/documents:
+    get:
+      tags: [Document]
+      summary: "查询知识库下的文档列表"
+      operationId: "listDocuments"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: "status"
+          in: query
+          schema:
+            $ref: "#/components/schemas/DocumentStatus"
+        - name: "keyword"
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: "分页结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedDocument"
+
+  /api/v1/knowledge-bases/{kb_id}/documents/{doc_id}:
+    get:
+      tags: [Document]
+      summary: "获取文档详情"
+      operationId: "getDocument"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "200":
+          description: "文档详情"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    delete:
+      tags: [Document]
+      summary: "删除文档"
+      description: "删除文档元数据、向量及 MinIO 源文件。"
+      operationId: "deleteDocument"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+        - $ref: "#/components/parameters/DocId"
+      responses:
+        "204":
+          description: "删除成功"
+
+  /api/v1/knowledge-bases/{kb_id}/documents/{doc_id}/preview:
+    get:
+      tags: [Document]
+      summary: "获取文档预览 URL"
+      description: "返回带签名的 MinIO 临时访问链接（或文本内容）。"
+      operationId: "previewDocument"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+        - $ref: "#/components/parameters/DocId"
+        - name: "expires_in"
+          in: query
+          schema:
+            type: integer
+            default: 300
+            description: "签名有效期（秒），默认 300，最大 3600"
+      responses:
+        "200":
+          description: "预览 URL 或文本内容"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentPreview"
+
+  # =========================================================================
+  # Ingestion — Ingestion-Orch (:8082)
+  # =========================================================================
+  /api/v1/knowledge-bases/{kb_id}/documents/upload:
+    post:
+      tags: [Ingestion]
+      summary: "上传文档并创建入库任务"
+      description: >
+        接收 multipart/form-data 文件上传，存储到 MinIO，创建异步入库任务。
+
+        支持格式: PDF、DOCX、PPTX、XLSX、MD、TXT、CSV、HTML、PNG、JPG。
+
+        单文件最大 50MB。
+      operationId: "uploadDocument"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: "文档文件"
+                chunk_strategy:
+                  $ref: "#/components/schemas/ChunkStrategy"
+                chunk_size:
+                  type: integer
+                  default: 512
+                  description: "分块大小"
+                chunk_overlap:
+                  type: integer
+                  default: 50
+                  description: "分块重叠量"
+                tags:
+                  type: array
+                  items: { type: string }
+                  description: "文档标签"
+      responses:
+        "202":
+          description: "已创建入库任务"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestionTask"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          description: "文件过大"
+
+  /api/v1/knowledge-bases/{kb_id}/documents/batch-upload:
+    post:
+      tags: [Ingestion]
+      summary: "批量上传文档（ZIP）"
+      description: "上传 ZIP 压缩包，解压后逐文件创建入库任务。P2 特性。"
+      operationId: "batchUploadDocuments"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: "ZIP 压缩包"
+      responses:
+        "202":
+          description: "已创建批量入库任务"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchIngestionTask"
+
+  /api/v1/ingestion/tasks:
+    get:
+      tags: [Ingestion]
+      summary: "查询入库任务列表"
+      operationId: "listIngestionTasks"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: "status"
+          in: query
+          schema:
+            $ref: "#/components/schemas/IngestionTaskStatus"
+        - name: "kb_id"
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: "分页结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedIngestionTask"
+
+  /api/v1/ingestion/tasks/{task_id}:
+    get:
+      tags: [Ingestion]
+      summary: "获取入库任务详情与进度"
+      operationId: "getIngestionTask"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: "任务详情"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestionTask"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    delete:
+      tags: [Ingestion]
+      summary: "取消入库任务"
+      operationId: "cancelIngestionTask"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: "已取消"
+
+  # ========================================================================
+  # Conversation — Chat-BFF (:8081)
+  # ========================================================================
+  /api/v1/conversations:
+    get:
+      tags: [Conversation]
+      summary: "查询对话历史列表"
+      operationId: "listConversations"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: "kb_id"
+          in: query
+          schema: { type: string, format: uuid }
+          description: "按知识库筛选"
+      responses:
+        "200":
+          description: "分页结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedConversation"
+
+    post:
+      tags: [Conversation]
+      summary: "创建新对话"
+      operationId: "createConversation"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConversationCreateRequest"
+      responses:
+        "201":
+          description: "创建成功"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+
+  /api/v1/conversations/{conversation_id}:
+    get:
+      tags: [Conversation]
+      summary: "获取对话详情"
+      operationId: "getConversation"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/ConversationId"
+      responses:
+        "200":
+          description: "对话详情"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+
+    delete:
+      tags: [Conversation]
+      summary: "删除对话"
+      operationId: "deleteConversation"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/ConversationId"
+      responses:
+        "204":
+          description: "删除成功"
+
+  /api/v1/conversations/{conversation_id}/messages:
+    get:
+      tags: [Conversation]
+      summary: "获取对话消息历史"
+      operationId: "listMessages"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/ConversationId"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: "消息列表"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedMessage"
+
+  # =========================================================================
+  # Chat — Agent-Runtime (:8091)
+  # =========================================================================
+  /api/v1/chat:
+    post:
+      tags: [Chat]
+      summary: "发起流式对话（SSE）"
+      description: >
+        向 Agent-Runtime 发送对话请求，通过 SSE 流式返回 LLM 生成结果。
+
+        响应为 `text/event-stream`，事件类型：
+
+        - `token`: LLM 生成 token 片段
+        - `citation`: 引用溯源信息
+        - `tool_call` / `tool_result`: Agent 工具调用（P2）
+        - `done`: 对话完成，包含完整元数据
+        - `error`: 错误信息
+      operationId: "chatStream"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+      responses:
+        "200":
+          description: "SSE 事件流"
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/SSEEvent"
+
+  /api/v1/chat/completions:
+    post:
+      tags: [Chat]
+      summary: "非流式对话"
+      description: "一次性返回完整回答（不含 SSE）。"
+      operationId: "chatCompletions"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+      responses:
+        "200":
+          description: "完整回答"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatResponse"
+
+  /api/v1/chat/sessions/{session_id}:
+    get:
+      tags: [Chat]
+      summary: "获取 Agent 会话上下文"
+      description: "从 Redis 获取当前 Agent 会话上下文（LangGraph 状态）。"
+      operationId: "getChatSession"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: "session_id"
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: "会话上下文"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentSession"
+
+    delete:
+      tags: [Chat]
+      summary: "清除会话上下文"
+      operationId: "deleteChatSession"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: "session_id"
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: "已清除"
+
+  # =========================================================================
+  # Retrieval — Retrieval-Svc (:8090)
+  # =========================================================================
+  /api/v1/retrieval/search:
+    post:
+      tags: [Retrieval]
+      summary: "混合检索"
+      description: "执行向量检索 + BM25 关键词检索 + RRF 融合 + Cross-Encoder Rerank。"
+      operationId: "hybridSearch"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetrievalRequest"
+      responses:
+        "200":
+          description: "检索结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetrievalResponse"
+
+  /api/v1/retrieval/vector-search:
+    post:
+      tags: [Retrieval]
+      summary: "纯向量检索"
+      description: "仅 ANN 向量检索，跳过 BM25 和 RRF。"
+      operationId: "vectorSearch"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetrievalRequest"
+      responses:
+        "200":
+          description: "检索结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetrievalResponse"
+
+  /api/v1/retrieval/keyword-search:
+    post:
+      tags: [Retrieval]
+      summary: "纯关键词检索（BM25）"
+      operationId: "keywordSearch"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetrievalRequest"
+      responses:
+        "200":
+          description: "检索结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetrievalResponse"
+
+  # =========================================================================
+  # LLM-Router — LLM-Router (:8092)
+  # =========================================================================
+  /api/v1/llm/chat/completions:
+    post:
+      tags: [LLM]
+      summary: "LLM Chat Completions（代理）"
+      description: "统一 LLM 调用接口，根据路由策略分发到本地 Ollama / OpenAI / DeepSeek。兼容 OpenAI Chat Completions 格式。"
+      operationId: "llmChatCompletions"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LLMChatRequest"
+      responses:
+        "200":
+          description: "LLM 响应"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LLMChatResponse"
+
+  /api/v1/llm/embeddings:
+    post:
+      tags: [LLM]
+      summary: "文本向量化"
+      description: "调用 Embedding 模型对文本批量向量化。"
+      operationId: "llmEmbeddings"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LLMEmbeddingRequest"
+      responses:
+        "200":
+          description: "向量结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LLMEmbeddingResponse"
+
+  /api/v1/llm/models:
+    get:
+      tags: [LLM]
+      summary: "列出可用模型"
+      operationId: "listLLMModels"
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "可用模型列表"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LLMModel"
+
+  /api/v1/llm/health:
+    get:
+      tags: [LLM]
+      summary: "LLM 模型健康检查"
+      operationId: "llmHealth"
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "各模型健康状态"
+
+  # =========================================================================
+  # Feedback — Chat-BFF (:8081)
+  # =========================================================================
+  /api/v1/feedback:
+    post:
+      tags: [Feedback]
+      summary: "提交回答反馈"
+      description: "对某条回答点赞/踩，或提交人工修正建议。"
+      operationId: "submitFeedback"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeedbackSubmitRequest"
+      responses:
+        "201":
+          description: "反馈已记录"
+
+    get:
+      tags: [Feedback]
+      summary: "查询反馈列表"
+      description: "供管理员查看用户反馈。"
+      operationId: "listFeedback"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: "kb_id"
+          in: query
+          schema: { type: string, format: uuid }
+        - name: "rating"
+          in: query
+          schema:
+            type: string
+            enum: [positive, negative]
+      responses:
+        "200":
+          description: "反馈列表"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedFeedback"
+
+  # =========================================================================
+  # Audit — Chat-BFF (:8081)
+  # =========================================================================
+  /api/v1/audit-logs:
+    get:
+      tags: [Audit]
+      summary: "查询审计日志"
+      description: "全量审计日志查询，支持按用户、操作类型、时间范围筛选。仅管理员可访问。"
+      operationId: "listAuditLogs"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: "user_id"
+          in: query
+          schema: { type: string, format: uuid }
+        - name: "action"
+          in: query
+          schema:
+            $ref: "#/components/schemas/AuditAction"
+        - name: "start_time"
+          in: query
+          schema: { type: string, format: date-time }
+        - name: "end_time"
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: "审计日志分页"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedAuditLog"
+
+  # =========================================================================
+  # Eval — Eval-Judge
+  # =========================================================================
+  /api/v1/eval/runs:
+    post:
+      tags: [Eval]
+      summary: "触发离线评测"
+      description: "手动触发 RAGAS 评测（Faithfulness、Relevancy、Context Recall）。"
+      operationId: "triggerEval"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kb_id:
+                  type: string
+                  format: uuid
+                  description: "限定评测范围的知识库（可选，不传则全量）"
+                sample_size:
+                  type: integer
+                  default: 100
+                  description: "采样数量"
+      responses:
+        "202":
+          description: "评测已触发"
+
+  /api/v1/eval/results:
+    get:
+      tags: [Eval]
+      summary: "查询评测结果"
+      operationId: "listEvalResults"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: "kb_id"
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: "评测结果列表"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedEvalResult"
+
+  /api/v1/eval/results/{eval_id}:
+    get:
+      tags: [Eval]
+      summary: "获取评测详情"
+      operationId: "getEvalResult"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: "eval_id"
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: "评测详情"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalResult"
+
+  # =========================================================================
+  # System
+  # =========================================================================
+  /health:
+    get:
+      tags: [System]
+      summary: "Gateway 健康检查"
+      operationId: "gatewayHealth"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: "UP" }
+                  timestamp: { type: string, format: date-time }
+
+  /api/v1/catalog/chunking-strategies:
+    get:
+      tags: [KnowledgeBase]
+      summary: "获取可用分块策略列表"
+      description: "返回系统支持的所有分块策略及其默认参数。"
+      operationId: "listChunkingStrategies"
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "分块策略列表"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  strategies:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChunkingStrategyConfig"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "JWT Bearer Token，通过 `/api/v1/auth/login` 获取"
+
+  # =========================================================================
+  # Parameters
+  # =========================================================================
+  parameters:
+    Page:
+      name: "page"
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+      description: "页码（从 1 开始）"
+
+    PageSize:
+      name: "page_size"
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+    KbId:
+      name: "kb_id"
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: "知识库 ID"
+
+    DocId:
+      name: "doc_id"
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: "文档 ID"
+
+    TaskId:
+      name: "task_id"
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: "入库任务 ID"
+
+    ConversationId:
+      name: "conversation_id"
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: "对话 ID"
+
+  # =========================================================================
+  # Responses
+  # =========================================================================
+  responses:
+    Unauthorized:
+      description: "未认证或 Token 已过期"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+    Forbidden:
+      description: "权限不足"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+    NotFound:
+      description: "资源不存在"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+    BadRequest:
+      description: "请求参数错误"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+    TooManyRequests:
+      description: "请求频率超限（令牌桶限流）"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+    InternalError:
+      description: "服务器内部错误"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  # =========================================================================
+  # Schemas
+  # =========================================================================
+  schemas:
+
+    # ---- Envelope ----
+    ApiResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          description: "业务状态码，0 表示成功"
+          example: 0
+        message:
+          type: string
+          description: "状态描述"
+          example: "ok"
+        data:
+          description: "业务数据"
+
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          description: "错误码"
+          example: 40101
+        message:
+          type: string
+          description: "错误描述"
+          example: "Authentication required"
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              reason: { type: string }
+
+    Pagination:
+      type: object
+      properties:
+        page: { type: integer, example: 1 }
+        page_size: { type: integer, example: 20 }
+        total: { type: integer, example: 156 }
+        total_pages: { type: integer, example: 8 }
+
+    # ---- Auth ----
+    AuthLoginPasswordRequest:
+      type: object
+      required: [username, password]
+      properties:
+        grant_type:
+          type: string
+          enum: [password]
+        username:
+          type: string
+          description: "用户名"
+        password:
+          type: string
+          format: password
+          description: "密码"
+
+    AuthLoginOAuthRequest:
+      type: object
+      required: [grant_type, code]
+      properties:
+        grant_type:
+          type: string
+          enum: [wechat_oauth, feishu_oauth]
+        code:
+          type: string
+          description: "OAuth2 authorization code"
+        redirect_uri:
+          type: string
+          format: uri
+
+    AuthLoginResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                access_token:
+                  type: string
+                  description: "JWT access token"
+                refresh_token:
+                  type: string
+                  description: "Refresh token"
+                token_type:
+                  type: string
+                  example: "Bearer"
+                expires_in:
+                  type: integer
+                  description: "过期时间（秒）"
+                  example: 7200
+                user:
+                  $ref: "#/components/schemas/UserProfile"
+
+    UserProfile:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        display_name: { type: string }
+        email: { type: string, format: email }
+        avatar_url: { type: string, format: uri }
+        tenant_id: { type: string, format: uuid }
+        roles:
+          type: array
+          items:
+            type: string
+            enum: [user, dept_admin, system_admin]
+        created_at: { type: string, format: date-time }
+
+    # ---- KnowledgeBase ----
+    KnowledgeBaseStatus:
+      type: string
+      enum: [active, indexing, archived, error]
+
+    ChunkStrategy:
+      type: string
+      description: "分块策略"
+      enum: [semantic, fixed_window, recursive, hybrid]
+
+    ChunkingStrategyConfig:
+      type: object
+      properties:
+        strategy:
+          $ref: "#/components/schemas/ChunkStrategy"
+        default_chunk_size: { type: integer }
+        default_overlap: { type: integer }
+        description: { type: string }
+        supported_formats:
+          type: array
+          items: { type: string }
+
+    KnowledgeBaseCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: "知识库名称"
+        description:
+          type: string
+          maxLength: 512
+        default_chunk_strategy:
+          $ref: "#/components/schemas/ChunkStrategy"
+        default_chunk_size:
+          type: integer
+          default: 512
+        default_chunk_overlap:
+          type: integer
+          default: 50
+        embedding_model:
+          type: string
+          default: "bge-m3"
+          description: "Embedding 模型名称"
+        visibility:
+          type: string
+          enum: [private, department, public]
+          default: "private"
+
+    KnowledgeBaseUpdateRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        description: { type: string, maxLength: 512 }
+        default_chunk_strategy:
+          $ref: "#/components/schemas/ChunkStrategy"
+        default_chunk_size: { type: integer }
+        default_chunk_overlap: { type: integer }
+        visibility:
+          type: string
+          enum: [private, department, public]
+
+    KnowledgeBase:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        tenant_id: { type: string, format: uuid }
+        owner_id: { type: string, format: uuid }
+        status:
+          $ref: "#/components/schemas/KnowledgeBaseStatus"
+        default_chunk_strategy:
+          $ref: "#/components/schemas/ChunkStrategy"
+        default_chunk_size: { type: integer }
+        default_chunk_overlap: { type: integer }
+        embedding_model: { type: string }
+        visibility: { type: string }
+        document_count: { type: integer }
+        total_chunks: { type: integer }
+        total_size_bytes: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    KnowledgeBaseStatistics:
+      type: object
+      properties:
+        kb_id: { type: string, format: uuid }
+        document_count: { type: integer }
+        total_chunks: { type: integer }
+        total_size_bytes: { type: integer, format: int64 }
+        total_queries: { type: integer }
+        avg_latency_ms: { type: number }
+        positive_feedback_rate: { type: number, description: "点赞率 0-1" }
+        last_indexed_at: { type: string, format: date-time }
+
+    PaginatedKnowledgeBase:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/KnowledgeBase"
+                pagination:
+                  $ref: "#/components/schemas/Pagination"
+
+    # ---- Document ----
+    DocumentStatus:
+      type: string
+      enum: [processing, ready, failed, deleted]
+
+    Document:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kb_id: { type: string, format: uuid }
+        filename: { type: string }
+        file_type:
+          type: string
+          enum: [pdf, docx, pptx, xlsx, md, txt, csv, html, png, jpg]
+        file_size_bytes: { type: integer, format: int64 }
+        status:
+          $ref: "#/components/schemas/DocumentStatus"
+        chunk_count: { type: integer }
+        chunk_strategy:
+          $ref: "#/components/schemas/ChunkStrategy"
+        tags:
+          type: array
+          items: { type: string }
+        minio_object_key: { type: string }
+        error_message: { type: string }
+        uploaded_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    DocumentPreview:
+      type: object
+      properties:
+        doc_id: { type: string, format: uuid }
+        preview_type:
+          type: string
+          enum: [url, text, image]
+        url:
+          type: string
+          format: uri
+          description: "签名 URL（pdf/image 类型）"
+        text_content:
+          type: string
+          description: "纯文本（txt/md/html 类型）"
+        expires_at: { type: string, format: date-time }
+
+    PaginatedDocument:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Document"
+                pagination:
+                  $ref: "#/components/schemas/Pagination"
+
+    # ---- Ingestion ----
+    IngestionTaskStatus:
+      type: string
+      enum:
+        - pending
+        - parsing
+        - chunking
+        - embedding
+        - storing
+        - completed
+        - failed
+        - cancelled
+
+    IngestionTask:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kb_id: { type: string, format: uuid }
+        doc_id: { type: string, format: uuid }
+        filename: { type: string }
+        status:
+          $ref: "#/components/schemas/IngestionTaskStatus"
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: "进度百分比"
+        current_step: { type: string }
+        chunk_count: { type: integer }
+        error_message: { type: string }
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+
+    BatchIngestionTask:
+      type: object
+      properties:
+        batch_task_id: { type: string, format: uuid }
+        kb_id: { type: string, format: uuid }
+        total_files: { type: integer }
+        sub_tasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/IngestionTask"
+        status: { type: string, enum: [processing, partially_completed, completed, failed] }
+
+    PaginatedIngestionTask:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/IngestionTask"
+                pagination:
+                  $ref: "#/components/schemas/Pagination"
+
+    # ---- Conversation ----
+    ConversationCreateRequest:
+      type: object
+      required: [kb_id]
+      properties:
+        kb_id:
+          type: string
+          format: uuid
+          description: "关联的知识库 ID"
+        title:
+          type: string
+          maxLength: 200
+          description: "对话标题（不传则自动生成）"
+        metadata:
+          type: object
+          description: "自定义元数据"
+
+    Conversation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kb_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        title: { type: string }
+        message_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Message:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        role:
+          type: string
+          enum: [user, assistant, system, tool]
+        content: { type: string }
+        citations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Citation"
+        token_count: { type: integer }
+        latency_ms: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    Citation:
+      type: object
+      properties:
+        doc_id: { type: string, format: uuid }
+        doc_name: { type: string }
+        chunk_index: { type: integer }
+        text: { type: string }
+        score: { type: number, description: "相关性分数" }
+        page_number: { type: integer }
+        bbox:
+          type: object
+          description: "PDF 中的位置框"
+          properties:
+            x1: { type: number }
+            y1: { type: number }
+            x2: { type: number }
+            y2: { type: number }
+
+    PaginatedConversation:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Conversation"
+                pagination:
+                  $ref: "#/components/schemas/Pagination"
+
+    PaginatedMessage:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Message"
+                pagination:
+                  $ref: "#/components/schemas/Pagination"
+
+    # ---- Chat ----
+    ChatRequest:
+      type: object
+      required: [query, kb_id]
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: "用户提问"
+        kb_id:
+          type: string
+          format: uuid
+          description: "知识库 ID"
+        conversation_id:
+          type: string
+          format: uuid
+          description: "对话 ID（不传则新建对话）"
+        stream:
+          type: boolean
+          default: true
+          description: "是否 SSE 流式返回"
+        top_k:
+          type: integer
+          default: 10
+          minimum: 1
+          maximum: 50
+          description: "召回块数量"
+        retrieval_threshold:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0.7
+          description: "召回相关性阈值"
+        enable_rewrite:
+          type: boolean
+          default: true
+          description: "是否启用查询重写"
+        enable_rerank:
+          type: boolean
+          default: true
+          description: "是否启用 Cross-Encoder 精排"
+        enable_agent:
+          type: boolean
+          default: false
+          description: "是否启用 Agent Function Calling（P2）"
+
+    SSEEvent:
+      type: object
+      properties:
+        event:
+          type: string
+          enum: [token, citation, tool_call, tool_result, done, error]
+          description: "事件类型"
+        data:
+          type: string
+          description: "JSON 格式的事件数据"
+
+    ChatResponse:
+      type: object
+      properties:
+        conversation_id: { type: string, format: uuid }
+        message_id: { type: string, format: uuid }
+        answer: { type: string }
+        citations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Citation"
+        token_count:
+          type: object
+          properties:
+            input: { type: integer }
+            output: { type: integer }
+        latency_ms: { type: integer }
+
+    AgentSession:
+      type: object
+      properties:
+        session_id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        kb_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        langgraph_state: { type: string, description: "序列化的 LangGraph 状态" }
+        ttl_seconds: { type: integer, description: "剩余存活时间" }
+        created_at: { type: string, format: date-time }
+
+    # ---- Retrieval ----
+    RetrievalRequest:
+      type: object
+      required: [query, kb_ids]
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: "检索查询"
+        kb_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+          description: "目标知识库 ID 列表"
+        top_k:
+          type: integer
+          default: 10
+          minimum: 1
+          maximum: 100
+        retrieval_type:
+          type: string
+          enum: [hybrid, vector_only, keyword_only]
+          default: "hybrid"
+        filters:
+          type: object
+          description: "元数据过滤器"
+          additionalProperties: true
+        enable_rewrite:
+          type: boolean
+          default: true
+        enable_rerank:
+          type: boolean
+          default: true
+        score_threshold:
+          type: number
+          default: 0.0
+          minimum: 0
+          maximum: 1
+
+    RetrievalResponse:
+      type: object
+      properties:
+        query: { type: string }
+        rewritten_query: { type: string }
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/RetrievalChunk"
+        fusion_method: { type: string, description: "RRF" }
+        latency_ms: { type: integer }
+
+    RetrievalChunk:
+      type: object
+      properties:
+        chunk_id: { type: string, format: uuid }
+        doc_id: { type: string, format: uuid }
+        doc_name: { type: string }
+        kb_id: { type: string, format: uuid }
+        text: { type: string }
+        page_number: { type: integer }
+        chunk_index: { type: integer }
+        vector_score: { type: number }
+        bm25_score: { type: number }
+        fusion_score: { type: number }
+        rerank_score: { type: number }
+        final_score: { type: number }
+        bbox:
+          type: object
+          properties:
+            x1: { type: number }
+            y1: { type: number }
+            x2: { type: number }
+            y2: { type: number }
+
+    # ---- LLM ----
+    LLMModel:
+      type: object
+      properties:
+        id: { type: string, description: "模型标识" }
+        provider: { type: string, enum: [ollama, openai, deepseek] }
+        type: { type: string, enum: [chat, embedding] }
+        max_tokens: { type: integer }
+        available: { type: boolean }
+        description: { type: string }
+
+    LLMChatRequest:
+      type: object
+      required: [model, messages]
+      properties:
+        model:
+          type: string
+          description: "模型 ID"
+          example: "qwen2:7b"
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              role:
+                type: string
+                enum: [system, user, assistant]
+              content:
+                type: string
+        temperature:
+          type: number
+          minimum: 0
+          maximum: 2
+          default: 0.7
+        max_tokens:
+          type: integer
+          default: 2048
+        top_p:
+          type: number
+          default: 1.0
+        stream:
+          type: boolean
+          default: false
+        route_hint:
+          type: string
+          enum: [ollama, openai, deepseek]
+          description: "指定路由目标（不传则自动路由）"
+
+    LLMChatResponse:
+      type: object
+      properties:
+        id: { type: string }
+        model: { type: string }
+        provider: { type: string }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              message:
+                type: object
+                properties:
+                  role: { type: string }
+                  content: { type: string }
+              finish_reason:
+                type: string
+                enum: [stop, length, content_filter]
+        usage:
+          type: object
+          properties:
+            prompt_tokens: { type: integer }
+            completion_tokens: { type: integer }
+            total_tokens: { type: integer }
+
+    LLMEmbeddingRequest:
+      type: object
+      required: [model, input]
+      properties:
+        model:
+          type: string
+          default: "bge-m3"
+          description: "Embedding 模型"
+        input:
+          oneOf:
+            - type: string
+            - type: array
+              items: { type: string }
+              maxItems: 100
+          description: "待向量化文本（单条或批量）"
+
+    LLMEmbeddingResponse:
+      type: object
+      properties:
+        model: { type: string }
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              embedding:
+                type: array
+                items: { type: number }
+              text: { type: string }
+        usage:
+          type: object
+          properties:
+            prompt_tokens: { type: integer }
+            total_tokens: { type: integer }
+
+    # ---- Feedback ----
+    FeedbackSubmitRequest:
+      type: object
+      required: [message_id, rating]
+      properties:
+        message_id:
+          type: string
+          format: uuid
+        rating:
+          type: string
+          enum: [positive, negative]
+        comment:
+          type: string
+          maxLength: 2000
+          description: "用户补充说明"
+        corrected_answer:
+          type: string
+          description: "人工修正答案（可选）"
+
+    Feedback:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        message_id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        kb_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        rating: { type: string, enum: [positive, negative] }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+
+    PaginatedFeedback:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Feedback"
+                pagination:
+                  $ref: "#/components/schemas/Pagination"
+
+    # ---- Audit ----
+    AuditAction:
+      type: string
+      enum:
+        - user.login
+        - user.logout
+        - kb.create
+        - kb.update
+        - kb.delete
+        - doc.upload
+        - doc.delete
+        - chat.query
+        - chat.stream
+        - feedback.submit
+        - admin.config_update
+
+    AuditLog:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        username: { type: string }
+        action:
+          $ref: "#/components/schemas/AuditAction"
+        resource_type: { type: string }
+        resource_id: { type: string, format: uuid }
+        details:
+          type: object
+          additionalProperties: true
+        ip_address: { type: string }
+        user_agent: { type: string }
+        created_at: { type: string, format: date-time }
+
+    PaginatedAuditLog:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/AuditLog"
+                pagination:
+                  $ref: "#/components/schemas/Pagination"
+
+    # ---- Eval ----
+    EvalStatus:
+      type: string
+      enum: [running, completed, failed]
+
+    EvalResult:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kb_id: { type: string, format: uuid }
+        status:
+          $ref: "#/components/schemas/EvalStatus"
+        sample_size: { type: integer }
+        metrics:
+          type: object
+          properties:
+            faithfulness:
+              type: number
+              description: "忠实度"
+            answer_relevancy:
+              type: number
+              description: "回答相关性"
+            context_recall:
+              type: number
+              description: "上下文召回率"
+            context_precision:
+              type: number
+              description: "上下文精确率"
+        summary: { type: string, description: "评测概要" }
+        created_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+
+    PaginatedEvalResult:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/EvalResult"
+                pagination:
+                  $ref: "#/components/schemas/Pagination"

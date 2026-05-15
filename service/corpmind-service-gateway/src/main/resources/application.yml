@@ -1,0 +1,22 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: corpmind-service-gateway
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+corpmind:
+  gateway:
+    routes:
+      chat-bff-uri: ${CORPMIND_CHAT_BFF_URI:http://localhost:8081}
+      ingestion-orch-uri: ${CORPMIND_INGESTION_ORCH_URI:http://localhost:8082}
+      agent-runtime-uri: ${CORPMIND_AGENT_RUNTIME_URI:http://localhost:8091}

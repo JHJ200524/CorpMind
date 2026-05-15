@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="CompilerConfiguration">
+    <annotationProcessing>
+      <profile name="Maven default annotation processors profile" enabled="true">
+        <sourceOutputDir name="target/generated-sources/annotations" />
+        <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
+        <outputRelativeToContentRoot value="true" />
+        <module name="corpmind-service-gateway" />
+        <module name="corpmind-spring-boot-starter-user" />
+        <module name="corpmind-spring-boot-starter-convention" />
+        <module name="corpmind-spring-boot-starter-web" />
+        <module name="corpmind-service-ingestion-orch" />
+        <module name="corpmind-service-chat-bff" />
+        <module name="corpmind-spring-boot-starter-common" />
+      </profile>
+    </annotationProcessing>
+    <bytecodeTargetLevel target="21">
+      <module name="CorpMind-Auth-RBAC-Service" target="21" />
+      <module name="CorpMind-Chat-bff-Service" target="21" />
+      <module name="CorpMind-Gateway-Service" target="21" />
+      <module name="CorpMind-Service" target="17" />
+      <module name="corpmind-service-db" target="21" />
+      <module name="service" target="21" />
+      <module name="untitled" target="21" />
+    </bytecodeTargetLevel>
+  </component>
+  <component name="JavacSettings">
+    <option name="ADDITIONAL_OPTIONS_OVERRIDE">
+      <module name="CorpMind-Auth-RBAC-Service" options="-parameters" />
+      <module name="CorpMind-Chat-bff-Service" options="-parameters" />
+      <module name="CorpMind-Gateway-Service" options="-parameters" />
+      <module name="CorpMind-Service" options="" />
+      <module name="corpmind" options="" />
+      <module name="corpmind-service" options="" />
+      <module name="corpmind-service-chat-bff" options="-parameters" />
+      <module name="corpmind-service-db" options="-parameters" />
+      <module name="corpmind-service-gateway" options="-parameters" />
+      <module name="corpmind-service-ingestion-orch" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-common" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-convention" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-user" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-web" options="-parameters" />
+      <module name="frameworks" options="" />
+      <module name="service" options="-parameters" />
+      <module name="untitled" options="-parameters" />
+    </option>
+  </component>
+</project>

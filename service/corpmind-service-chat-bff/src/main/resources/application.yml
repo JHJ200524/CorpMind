@@ -1,0 +1,42 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: corpmind-service-chat-bff
+  main:
+    web-application-type: reactive
+  datasource:
+    url: ${CORPMIND_PG_URL:jdbc:postgresql://localhost:5432/corpmind}
+    username: ${CORPMIND_PG_USERNAME:corpmind}
+    password: ${CORPMIND_PG_PASSWORD:corpmind}
+    driver-class-name: org.postgresql.Driver
+  data:
+    redis:
+      host: ${CORPMIND_REDIS_HOST:localhost}
+      port: ${CORPMIND_REDIS_PORT:6379}
+      database: 0
+      repositories:
+        enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+corpmind:
+  chat-bff:
+    agent-runtime:
+      base-url: ${CORPMIND_AGENT_RUNTIME_URI:http://localhost:8091}
+    ingestion-orch:
+      base-url: ${CORPMIND_INGESTION_ORCH_URI:http://localhost:8082}

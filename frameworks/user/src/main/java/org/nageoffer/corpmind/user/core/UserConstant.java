@@ -1,0 +1,8 @@
+package org.nageoffer.corpmind.user.core;
+
+public class UserConstant {
+    public static final String HEADER_X_USER_ID = "X-User-ID";
+    public static final String HEADER_X_DEPT_ID = "X-Dept-ID";
+    public static final String HEADER_X_ROLES = "X-Roles";
+    public static final String HEADER_X_DOMAIN_ID = "X-Domain-ID";
+}

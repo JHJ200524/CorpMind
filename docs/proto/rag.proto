@@ -1,0 +1,276 @@
+// 指定使用Protobuf3语法（Protobuf最新稳定版本）
+syntax = "proto3";
+
+// 定义Protobuf包名（作用：避免消息/服务命名冲突，相当于命名空间）
+// 规范：公司名.业务名.版本号
+package corpmind.rag.v1;
+
+// ==================== Java语言生成配置 ====================
+// 生成Java代码时，拆分为多个独立类文件（否则所有消息生成在一个类里）
+option java_multiple_files = true;
+// 生成的Java外部包装类名
+option java_outer_classname = "RagProto";
+// 生成的Java代码包路径
+option java_package = "com.corpmind.rag.proto.v1";
+
+// ==================== 导入Protobuf官方标准类型 ====================
+// 动态结构化数据（等价于JSON的键值对，用于不确定结构的元数据）
+import "google/protobuf/struct.proto";
+// 时间戳类型（标准UTC时间，精确到纳秒）
+import "google/protobuf/timestamp.proto";
+
+// ==================== 核心服务1：Agent运行时服务 ====================
+// 业务场景：前端/网关(BFF) → 后端AI Agent运行时 调用的接口
+service AgentRuntimeService {
+  // 1. 服务端流式RPC：实时聊天流式输出
+  // 客户端发1次请求，服务端持续推送多条消息（适合打字机效果）
+  rpc StreamChat(ChatRequest) returns (stream ChatStreamEvent);
+
+  // 2. 普通一元RPC：非流式对话
+  // 客户端发1次请求，服务端返回1次完整响应（适合不需要实时效果的场景）
+  rpc CompleteChat(ChatRequest) returns (ChatResponse);
+
+  // 3. 获取AI会话状态
+  // 从Redis存储中读取Agent的对话上下文/状态
+  rpc GetSession(GetSessionRequest) returns (AgentSession);
+
+  // 4. 清空AI会话状态
+  // 主动删除对话上下文，重置会话
+  rpc DeleteSession(DeleteSessionRequest) returns (DeleteSessionResponse);
+}
+
+// ==================== 核心服务2：文档检索服务 ====================
+// 业务场景：AI Agent运行时 → 文档检索服务 调用的接口
+// 作用：根据用户问题，从知识库中检索相关文档片段
+service RetrievalService {
+  // 统一检索入口：支持混合检索/向量检索/关键词检索三种模式
+  rpc Search(RetrievalRequest) returns (RetrievalResponse);
+}
+
+// ==================== 公共基础消息：请求上下文 ====================
+// 所有接口的**通用请求头**，包含追踪、鉴权、来源信息
+message RequestContext {
+  TraceContext trace = 1;     // 分布式链路追踪信息
+  AuthContext auth = 2;       // 用户鉴权信息
+  string source_service = 3;  // 调用方服务名称（用于日志/审计）
+  map<string, string> headers = 4; // 自定义请求头（键值对）
+}
+
+// 分布式链路追踪（用于日志排查、请求全链路跟踪）
+message TraceContext {
+  string trace_id = 1;       // 全链路唯一ID
+  string span_id = 2;        // 当前请求节点ID
+  string parent_span_id = 3; // 父节点ID
+  string request_id = 4;     // 客户端请求唯一ID
+}
+
+// 用户鉴权信息（企业级多租户、权限控制）
+message AuthContext {
+  string tenant_id = 1;      // 租户ID（企业版多租户隔离）
+  string user_id = 2;        // 用户ID
+  repeated string roles = 3; // 用户角色列表（repeated = 数组/列表）
+  string access_token = 4;   // 访问令牌
+}
+
+// ==================== 聊天请求消息 ====================
+message ChatRequest {
+  RequestContext context = 1;        // 公共上下文（必填）
+  string query = 2;                  // 用户提问的问题（必填）
+  string kb_id = 3;                  // 要查询的知识库ID（必填）
+  optional string conversation_id = 4;// 对话ID（可选，不传则新建对话）
+  bool stream = 5;                   // 是否开启流式输出
+  uint32 top_k = 6;                  // 检索返回的最大文档条数（无符号整数）
+  double retrieval_threshold = 7;    // 检索相似度阈值（低于该值的结果丢弃）
+  bool enable_rewrite = 8;           // 是否开启问题重写（优化用户问题）
+  bool enable_rerank = 9;            // 是否开启结果重排（提升检索精度）
+  bool enable_agent = 10;            // 是否启用AI智能体（复杂任务规划）
+  google.protobuf.Struct metadata = 11;// 扩展元数据（动态自定义参数）
+}
+
+// ==================== 非流式聊天响应消息 ====================
+message ChatResponse {
+  string conversation_id = 1;  // 对话ID
+  string message_id = 2;        // 单条消息ID
+  string answer = 3;            // AI生成的完整答案
+  repeated Citation citations = 4; // 答案引用的文档来源列表
+  TokenUsage token_count = 5;   // Token消耗统计
+  int32 latency_ms = 6;         // 接口耗时（毫秒）
+  optional string model = 7;    // 使用的AI模型名称（可选）
+  optional string finish_reason = 8; // 结束原因（如：正常结束/长度限制）
+}
+
+// Token用量统计（大模型计费/限流核心指标）
+message TokenUsage {
+  int32 input = 1;  // 输入Token（用户问题+检索文档）
+  int32 output = 2; // 输出Token（AI回答）
+}
+
+// ==================== 流式聊天事件 ====================
+// 服务端流式推送的每一条消息（打字机效果的核心）
+message ChatStreamEvent {
+  string conversation_id = 1;  // 对话ID
+  string message_id = 2;       // 消息ID
+  int64 sequence = 3;          // 消息序号（保证顺序）
+
+  // oneof = 互斥字段：同一时间只有一个payload生效
+  oneof payload {
+    TokenChunk token = 10;        // 文本片段（打字机输出的文字）
+    CitationChunk citation = 11; // 引用片段
+    ToolCallChunk tool_call = 12; // AI调用工具的通知
+    ToolResultChunk tool_result = 13; // 工具执行结果
+    ChatCompleted done = 14;     // 流式输出完成标志
+    StreamError error = 15;      // 流式输出错误
+  }
+}
+
+// 文本片段（流式输出的核心：逐字/逐词推送给前端）
+message TokenChunk {
+  string text = 1;  // 输出的文本内容
+  int32 index = 2;  // 片段索引
+}
+
+// 引用片段
+message CitationChunk {
+  Citation citation = 1; // 引用的文档信息
+}
+
+// AI工具调用片段（如：AI调用搜索、计算器等工具）
+message ToolCallChunk {
+  string tool_call_id = 1;   // 工具调用ID
+  string tool_name = 2;      // 工具名称
+  string arguments_json = 3; // 工具参数（JSON格式）
+}
+
+// 工具执行结果片段
+message ToolResultChunk {
+  string tool_call_id = 1;   // 工具调用ID
+  string tool_name = 2;      // 工具名称
+  string result_json = 3;    // 执行结果（JSON格式）
+  bool success = 4;          // 是否执行成功
+}
+
+// 流式输出完成标志
+message ChatCompleted {
+  ChatResponse response = 1; // 完整的最终响应
+}
+
+// 流式输出错误
+message StreamError {
+  string code = 1;                  // 错误码
+  string message = 2;               // 错误信息
+  repeated FieldViolation details = 3; // 参数错误详情
+  bool retryable = 4;               // 是否可重试
+}
+
+// 参数错误详情（如：字段格式错误、必填字段缺失）
+message FieldViolation {
+  string field = 1;  // 错误的字段名
+  string reason = 2; // 错误原因
+}
+
+// ==================== 会话管理相关消息 ====================
+// 获取会话请求
+message GetSessionRequest {
+  RequestContext context = 1;
+  string session_id = 2; // 会话ID
+}
+
+// 删除会话请求
+message DeleteSessionRequest {
+  RequestContext context = 1;
+  string session_id = 2; // 会话ID
+}
+
+// 删除会话响应
+message DeleteSessionResponse {
+  bool deleted = 1; // 是否删除成功
+}
+
+// AI Agent会话状态（存储对话上下文、运行时状态）
+message AgentSession {
+  string session_id = 1;                    // 会话ID
+  string conversation_id = 2;               // 对话ID
+  string kb_id = 3;                        // 知识库ID
+  string user_id = 4;                       // 用户ID
+  string langgraph_state = 5;               // LangGraph状态（AI工作流状态）
+  int32 ttl_seconds = 6;                    // 会话过期时间（秒）
+  google.protobuf.Timestamp created_at = 7;// 创建时间
+}
+
+// ==================== 文档检索相关消息 ====================
+// 检索请求
+message RetrievalRequest {
+  RequestContext context = 1;        // 公共上下文
+  string query = 2;                  // 检索问题
+  repeated string kb_ids = 3;        // 要检索的知识库ID列表
+  uint32 top_k = 4;                  // 返回最大条数
+  RetrievalType retrieval_type = 5;  // 检索模式
+  google.protobuf.Struct filters = 6;// 检索过滤条件（动态）
+  bool enable_rewrite = 7;           // 开启问题重写
+  bool enable_rerank = 8;            // 开启结果重排
+  double score_threshold = 9;        // 分数阈值
+  optional string conversation_id = 10;// 对话ID
+}
+
+// 检索响应
+message RetrievalResponse {
+  string query = 1;                  // 原始问题
+  optional string rewritten_query = 2;// 重写后的问题
+  repeated RetrievalChunk results = 3; // 检索到的文档片段列表
+  FusionMethod fusion_method = 4;     // 结果融合方式
+  int32 latency_ms = 5;              // 检索耗时
+  repeated string warnings = 6;       // 警告信息
+}
+
+// 检索到的文档片段（RAG核心数据）
+message RetrievalChunk {
+  string chunk_id = 1;        // 片段ID
+  string doc_id = 2;          // 文档ID
+  string doc_name = 3;        // 文档名称
+  string kb_id = 4;          // 知识库ID
+  string text = 5;           // 片段文本内容
+  int32 page_number = 6;     // 页码（PDF/文档专用）
+  int32 chunk_index = 7;     // 片段在文档中的序号
+  double vector_score = 8;  // 向量检索相似度
+  double bm25_score = 9;    // 关键词检索分数
+  double fusion_score = 10; // 融合后分数
+  double rerank_score = 11; // 重排后分数
+  double final_score = 12;  // 最终得分
+  BoundingBox bbox = 13;    // 文本在文档中的坐标框（PDF/图片解析）
+  google.protobuf.Struct metadata = 14; // 片段元数据
+}
+
+// 引用信息（告诉用户：AI的答案来自哪篇文档）
+message Citation {
+  string doc_id = 1;        // 文档ID
+  string doc_name = 2;      // 文档名称
+  int32 chunk_index = 3;    // 片段序号
+  string text = 4;          // 引用的文本
+  double score = 5;         // 相关性分数
+  int32 page_number = 6;    // 页码
+  BoundingBox bbox = 7;     // 坐标框
+}
+
+// 坐标框（用于定位PDF/图片中的文本位置：左上角x1,y1 → 右下角x2,y2）
+message BoundingBox {
+  double x1 = 1;
+  double y1 = 2;
+  double x2 = 3;
+  double y2 = 4;
+}
+
+// ==================== 枚举类型 ====================
+// 检索模式枚举
+enum RetrievalType {
+  RETRIEVAL_TYPE_UNSPECIFIED = 0; // 未指定（默认值）
+  RETRIEVAL_TYPE_HYBRID = 1;      // 混合检索（向量+关键词，效果最好）
+  RETRIEVAL_TYPE_VECTOR_ONLY = 2; // 仅向量检索（语义匹配）
+  RETRIEVAL_TYPE_KEYWORD_ONLY = 3;// 仅关键词检索（精确匹配）
+}
+
+// 检索结果融合方式（混合检索时，合并两种检索的结果）
+enum FusionMethod {
+  FUSION_METHOD_UNSPECIFIED = 0; // 未指定
+  FUSION_METHOD_RRF = 1;         // 排序倒数融合（行业标准混合检索算法）
+  FUSION_METHOD_NONE = 2;        // 不融合
+}
