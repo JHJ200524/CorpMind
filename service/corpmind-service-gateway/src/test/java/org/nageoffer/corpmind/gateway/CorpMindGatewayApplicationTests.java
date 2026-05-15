@@ -7,6 +7,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 @SpringBootTest
 class CorpMindGatewayApplicationTests {
 
+    /**
+     * 验证网关应用上下文能正常装配（依赖、配置 Bean 无循环或缺失）。
+     */
     @Test
     void contextLoads() {
     }
