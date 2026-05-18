@@ -1,29 +1,10 @@
-/*
- * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 package org.nageoffer.corpmind.web;
-
-
-
 
 
 import org.nageoffer.corpmind.convention.errorcode.BaseErrorCode;
 import org.nageoffer.corpmind.convention.exception.AbstractException;
 import org.nageoffer.corpmind.convention.result.Result;
+import org.nageoffer.corpmind.observability.CurrentRequestMetadata;
 
 import java.util.Optional;
 
@@ -32,32 +13,36 @@ import java.util.Optional;
  */
 public final class Results {
 
+    /** 工具类，禁止实例化。 */
+    private Results() {
+    }
+
     /**
      * 构造成功响应
      */
     public static Result<Void> success() {
         return new Result<Void>()
-                .setCode(Result.SUCCESS_CODE);
+                .setCode(Result.SUCCESS_CODE)
+                .setRequestId(CurrentRequestMetadata.requestId());
     }
-
     /**
      * 构造带返回数据的成功响应
      */
     public static <T> Result<T> success(T data) {
         return new Result<T>()
                 .setCode(Result.SUCCESS_CODE)
-                .setData(data);
+                .setData(data)
+                .setRequestId(CurrentRequestMetadata.requestId());
     }
-
     /**
      * 构建服务端失败响应
      */
     protected static Result<Void> failure() {
         return new Result<Void>()
                 .setCode(BaseErrorCode.SERVICE_ERROR.code())
-                .setMessage(BaseErrorCode.SERVICE_ERROR.message());
+                .setMessage(BaseErrorCode.SERVICE_ERROR.message())
+                .setRequestId(CurrentRequestMetadata.requestId());
     }
-
     /**
      * 通过 {@link AbstractException} 构建失败响应
      */
@@ -68,15 +53,16 @@ public final class Results {
                 .orElse(BaseErrorCode.SERVICE_ERROR.message());
         return new Result<Void>()
                 .setCode(errorCode)
-                .setMessage(errorMessage);
+                .setMessage(errorMessage)
+                .setRequestId(CurrentRequestMetadata.requestId());
     }
-
     /**
      * 通过 errorCode、errorMessage 构建失败响应
      */
     protected static Result<Void> failure(String errorCode, String errorMessage) {
         return new Result<Void>()
                 .setCode(errorCode)
-                .setMessage(errorMessage);
+                .setMessage(errorMessage)
+                .setRequestId(CurrentRequestMetadata.requestId());
     }
 }

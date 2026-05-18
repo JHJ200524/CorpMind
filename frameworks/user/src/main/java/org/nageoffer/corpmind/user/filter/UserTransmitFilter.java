@@ -13,8 +13,12 @@ import org.nageoffer.corpmind.user.core.UserContext;
 import org.nageoffer.corpmind.user.core.UserInfoDTO;
 import org.springframework.http.HttpStatus;
 
+/**
+ * Servlet 过滤器：解析网关身份头并绑定 {@link org.nageoffer.corpmind.user.core.UserContext}。
+ */
 public class UserTransmitFilter implements Filter {
 
+    /** {@inheritDoc} */
     @Override
     public void doFilter(ServletRequest servletRequest,
                          ServletResponse servletResponse,

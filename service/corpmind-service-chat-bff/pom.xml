@@ -1,9 +1,37 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Chat-BFF 服务模块
+
+    模块职责：
+    1. 提供 REST / SSE 聊天接口
+    2. 管理 Session / Conversation 生命周期
+    3. 编排 Chat Runtime 请求
+    4. 通过 gRPC 调用下游 Agent Runtime
+    5. 聚合流式结果并返回前端
+
+    技术栈：
+    - Spring Boot 3
+    - WebFlux + Reactor
+    - MyBatis-Plus
+    - PostgreSQL
+    - Redis
+    - gRPC + Protobuf
+
+    设计原则：
+    - BFF 不承载复杂 AI 推理逻辑
+    - 仅负责协议适配、状态编排、持久化
+    - AI Runtime 独立下沉
+-->
+
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
     <modelVersion>4.0.0</modelVersion>
 
+    <!--
+        父工程：
+        统一依赖版本、插件管理、模块聚合
+    -->
     <parent>
         <groupId>org.nageoffer.corpmind</groupId>
         <artifactId>corpmind-service</artifactId>
@@ -11,33 +39,188 @@
         <relativePath>../pom.xml</relativePath>
     </parent>
 
+    <!--
+        Chat-BFF 服务模块
+    -->
     <artifactId>corpmind-service-chat-bff</artifactId>
 
     <dependencies>
         <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.cloud</groupId>
+            <artifactId>spring-cloud-starter-alibaba-nacos-config</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-openfeign</artifactId>
+        </dependency>
+
+        <!--
+            Spring WebFlux
+
+            用途：
+            - SSE 流式聊天
+            - Reactive HTTP
+            - 非阻塞 IO
+
+            适用于：
+            - AI Streaming
+            - 长连接
+            - 高并发聊天场景
+        -->
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webflux</artifactId>
         </dependency>
+
+        <!--
+            JDBC 基础能力
+            用于：
+            - Connection 管理
+            - Transaction 管理
+            - SET LOCAL app.domain_id
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+
+        <!--
+            参数校验
+
+            用于：
+            - DTO 参数合法性校验
+            - API 输入保护
+        -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
+
+        <!--
+            服务监控
+
+            用于：
+            - 健康检查
+            - 指标采集
+            - Prometheus 集成
+        -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+
+        <!--
+            Redis
+
+            用于：
+            - 会话缓存
+            - 临时上下文
+            - Token 缓存
+            - Stream 状态管理
+        -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
+
+        <!--
+            MyBatis-Plus
+            用于：
+            - ORM
+            - Mapper CRUD
+            - 分页查询
+            - SQL 扩展
+        -->
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
         </dependency>
+
+        <!--
+            PostgreSQL 驱动
+
+            主业务数据库：
+            - session
+            - conversation
+            - audit_log
+            - feedback
+        -->
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
         </dependency>
+
+        <!--
+            gRPC Netty 通信层
+
+            用于：
+            - gRPC 长连接
+            - HTTP/2
+            - Streaming
+        -->
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-netty-shaded</artifactId>
+            <version>1.65.1</version>
+        </dependency>
+
+        <!--
+            Protobuf 编码支持
+        -->
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-protobuf</artifactId>
+            <version>1.65.1</version>
+        </dependency>
+
+        <!--
+            gRPC Stub
+
+            用于：
+            - Client Stub
+            - StreamObserver
+        -->
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-stub</artifactId>
+            <version>1.65.1</version>
+        </dependency>
+
+        <!--
+            Protobuf 工具类
+        -->
+        <dependency>
+            <groupId>com.google.protobuf</groupId>
+            <artifactId>protobuf-java-util</artifactId>
+            <version>3.25.3</version>
+        </dependency>
+
+        <!--
+            Javax 注解兼容
+        -->
+        <dependency>
+            <groupId>javax.annotation</groupId>
+            <artifactId>javax.annotation-api</artifactId>
+            <version>1.3.2</version>
+        </dependency>
+
+        <!--
+            公司统一规范 Starter
+            提供：
+            - 全局异常
+            - Result 封装
+            - TraceId
+            - 日志规范
+            - API 约定
+        -->
         <dependency>
             <groupId>org.nageoffer.corpmind</groupId>
             <artifactId>corpmind-spring-boot-starter-convention</artifactId>
@@ -45,45 +228,216 @@
         </dependency>
         <dependency>
             <groupId>org.nageoffer.corpmind</groupId>
+            <artifactId>corpmind-spring-boot-starter-web</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!--
+            用户上下文 Starter
+            提供：
+            - UserContext
+            - domain_id
+            - JWT 用户信息
+            - ThreadLocal / Reactor Context
+        -->
+        <dependency>
+            <groupId>org.nageoffer.corpmind</groupId>
             <artifactId>corpmind-spring-boot-starter-user</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <groupId>org.nageoffer.corpmind</groupId>
+            <artifactId>corpmind-spring-boot-starter-data</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.nageoffer.corpmind</groupId>
+            <artifactId>corpmind-spring-boot-starter-observability</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.nageoffer.corpmind</groupId>
+            <artifactId>corpmind-spring-boot-starter-idempotency</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.nageoffer.corpmind</groupId>
+            <artifactId>corpmind-spring-boot-starter-outbox</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!--
+            Lombok
+            用于减少模板代码
+        -->
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
         </dependency>
+
+        <!-- ========================= -->
+        <!-- 测试依赖 -->
+        <!-- ========================= -->
+
+        <!--
+            Spring Boot 测试
+        -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!--
+            Reactor 响应式测试
+        -->
         <dependency>
             <groupId>io.projectreactor</groupId>
             <artifactId>reactor-test</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!--
+            H2 内存数据库
+
+            用于单元测试
+        -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!--
+            Testcontainers
+
+            用于：
+            - PostgreSQL 集成测试
+            - 接近生产环境验证
+        -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>1.20.4</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>1.20.4</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+
     </dependencies>
 
     <build>
         <plugins>
+
+            <!--
+                OS 检测插件
+
+                用于：
+                自动识别：
+                - Windows
+                - Linux
+                - MacOS
+
+                供 protobuf 编译器下载使用
+            -->
+            <plugin>
+                <groupId>kr.motd.maven</groupId>
+                <artifactId>os-maven-plugin</artifactId>
+                <version>1.7.1</version>
+                <extensions>true</extensions>
+            </plugin>
+
+            <!--
+                Protobuf 编译插件
+
+                用于：
+                - 生成 Java Proto 类
+                - 生成 gRPC Stub
+            -->
+            <plugin>
+                <groupId>org.xolstice.maven.plugins</groupId>
+                <artifactId>protobuf-maven-plugin</artifactId>
+                <version>0.6.1</version>
+
+                <configuration>
+
+                    <!--
+                        proto 文件统一目录
+                    -->
+                    <protoSourceRoot>
+                        ${project.basedir}/../../docs/proto
+                    </protoSourceRoot>
+
+                    <!-- protobuf 编译器 -->
+                    <protocArtifact>
+                        com.google.protobuf:protoc:3.25.3:exe:${os.detected.classifier}
+                    </protocArtifact>
+
+                    <!-- gRPC Java 插件 -->
+                    <pluginId>grpc-java</pluginId>
+
+                    <pluginArtifact>
+                        io.grpc:protoc-gen-grpc-java:1.65.1:exe:${os.detected.classifier}
+                    </pluginArtifact>
+                </configuration>
+
+                <executions>
+                    <execution>
+                        <goals>
+
+                            <!-- 编译 proto -->
+                            <goal>compile</goal>
+
+                            <!-- 编译 gRPC Stub -->
+                            <goal>compile-custom</goal>
+
+                            <!-- 测试 proto -->
+                            <goal>test-compile</goal>
+
+                            <!-- 测试 gRPC Stub -->
+                            <goal>test-compile-custom</goal>
+
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!--
+                Spring Boot 打包插件
+            -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+
                 <configuration>
+
+                    <!--
+                        排除 lombok
+                        避免打包进入最终 fat jar
+                    -->
                     <excludes>
                         <exclude>
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
                         </exclude>
                     </excludes>
+
                 </configuration>
             </plugin>
+
         </plugins>
     </build>
+
 </project>

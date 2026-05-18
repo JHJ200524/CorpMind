@@ -12,7 +12,6 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * </p>
  */
 @SpringBootApplication
-@MapperScan("org.nageoffer.corpmind.ingestionorch.dal.mapper")
 public class CorpMindIngestionOrchApplication {
 
     /**
@@ -21,7 +20,6 @@ public class CorpMindIngestionOrchApplication {
      * @param args 命令行参数（如 {@code --spring.profiles.active=dev}）
      */
     public static void main(String[] args) {
-        // 以当前类为配置源启动嵌入式 Tomcat 与全部 @Configuration Bean
         SpringApplication.run(CorpMindIngestionOrchApplication.class, args);
     }
 }

@@ -15,6 +15,7 @@
 
     <modules>
         <module>corpmind-service-gateway</module>
+        <module>corpmind-service-auth</module>
         <module>corpmind-service-chat-bff</module>
         <module>corpmind-service-ingestion-orch</module>
     </modules>

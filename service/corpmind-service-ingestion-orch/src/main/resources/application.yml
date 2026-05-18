@@ -2,8 +2,21 @@ server:
   port: 8082
 
 spring:
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml?group=${NACOS_GROUP:DEFAULT_GROUP}
   application:
     name: corpmind-service-ingestion-orch
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml
   datasource:
     url: ${CORPMIND_PG_URL:jdbc:postgresql://localhost:5432/corpmind}
     username: ${CORPMIND_PG_USERNAME:corpmind}
@@ -21,14 +34,6 @@ spring:
       max-file-size: 200MB
       max-request-size: 200MB
 
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
-  endpoint:
-    health:
-      show-details: always
 
 mybatis-plus:
   configuration:
@@ -36,11 +41,14 @@ mybatis-plus:
   global-config:
     banner: false
 
-corpmind:
-  ingestion-orch:
-    stream-key: ${CORPMIND_INGESTION_STREAM_KEY:corpmind:ingestion:tasks}
-    bucket: ${CORPMIND_MINIO_BUCKET:rag-source-files}
-    minio:
-      endpoint: ${CORPMIND_MINIO_ENDPOINT:http://localhost:9000}
-      access-key: ${CORPMIND_MINIO_ACCESS_KEY:minioadmin}
-      secret-key: ${CORPMIND_MINIO_SECRET_KEY:minioadmin}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      application: ${spring.application.name}

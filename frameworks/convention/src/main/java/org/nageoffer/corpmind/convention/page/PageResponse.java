@@ -54,10 +54,19 @@ public class PageResponse<T> implements Serializable {
     /** 总页数 */
     private Long pages;
 
+    /**
+     * @param current 当前页
+     * @param size    每页大小
+     */
     public PageResponse(long current, long size) {
         this(current, size, 0);
     }
 
+    /**
+     * @param current 当前页
+     * @param size    每页大小
+     * @param total   总记录数
+     */
     public PageResponse(long current, long size, long total) {
         if (current > 1) {
             this.current = current;
@@ -66,11 +75,13 @@ public class PageResponse<T> implements Serializable {
         this.total = total;
     }
 
+    /** 设置当前页数据并返回 this。 */
     public PageResponse setRecords(List<T> records) {
         this.records = records;
         return this;
     }
 
+    /** 映射 records 元素类型。 */
     public <R> PageResponse<R> convert(Function<? super T, ? extends R> mapper) {
         List<R> collect = this.getRecords().stream().map(mapper).collect(Collectors.toList());
         return ((PageResponse<R>) this).setRecords(collect);

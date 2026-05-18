@@ -29,6 +29,7 @@ import java.util.Optional;
  */
 public class ServiceException extends AbstractException {
 
+    /** 使用默认 {@link BaseErrorCode#SERVICE_ERROR} 与自定义消息。 */
     public ServiceException(String message) {
         this(message, null, BaseErrorCode.SERVICE_ERROR);
     }

@@ -10,8 +10,12 @@ import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
+/**
+ * WebFlux 过滤器：解析网关身份头并绑定 {@link org.nageoffer.corpmind.user.core.UserContext}。
+ */
 public class ReactiveUserTransmitFilter implements WebFilter, Ordered {
 
+    /** {@inheritDoc} */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (UserHeaderSupport.isExcludeUrl(exchange.getRequest().getPath().value())) {
@@ -35,6 +39,7 @@ public class ReactiveUserTransmitFilter implements WebFilter, Ordered {
                 .doFinally(signalType -> UserContext.removeUser());
     }
 
+    /** 与 Servlet 过滤器保持相近顺序。 */
     @Override
     public int getOrder() {
         return 100;

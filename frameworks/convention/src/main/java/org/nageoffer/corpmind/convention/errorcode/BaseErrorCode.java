@@ -22,13 +22,13 @@ package org.nageoffer.corpmind.convention.errorcode;
  */
 public enum BaseErrorCode implements IErrorCode {
 
-    // ========== 一级宏观错误码 客户端错误 ==========
+    /** 用户端错误（参数、鉴权等）。 */
     CLIENT_ERROR("A000001", "用户端错误"),
 
-    // ========== 一级宏观错误码 系统执行出错 ==========
+    /** 系统内部执行错误。 */
     SERVICE_ERROR("B000001", "系统执行出错"),
 
-    // ========== 一级宏观错误码 调用第三方服务出错 ==========
+    /** 调用第三方或下游服务失败。 */
     REMOTE_ERROR("C000001", "调用第三方服务出错");
 
     private final String code;
@@ -40,11 +40,13 @@ public enum BaseErrorCode implements IErrorCode {
         this.message = message;
     }
 
+    /** {@inheritDoc} */
     @Override
     public String code() {
         return code;
     }
 
+    /** {@inheritDoc} */
     @Override
     public String message() {
         return message;

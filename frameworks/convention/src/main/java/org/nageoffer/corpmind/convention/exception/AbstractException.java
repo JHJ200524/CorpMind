@@ -14,10 +14,17 @@ import java.util.Optional;
 @Getter
 public abstract class AbstractException extends RuntimeException {
 
+    /** 业务错误码，与 {@link IErrorCode#code()} 对齐。 */
     public final String errorCode;
 
+    /** 面向调用方的错误描述。 */
     public final String errorMessage;
 
+    /**
+     * @param message   可选覆盖消息
+     * @param throwable 原因
+     * @param errorCode 错误码契约
+     */
     public AbstractException(String message, Throwable throwable, IErrorCode errorCode) {
         super(message, throwable);
         this.errorCode = errorCode.code();

@@ -8,11 +8,17 @@
         <outputRelativeToContentRoot value="true" />
         <module name="corpmind-service-gateway" />
         <module name="corpmind-spring-boot-starter-user" />
+        <module name="corpmind-spring-boot-starter-gray" />
+        <module name="corpmind-service-ingestion-orch" />
+        <module name="corpmind-spring-boot-starter-observability" />
         <module name="corpmind-spring-boot-starter-convention" />
         <module name="corpmind-spring-boot-starter-web" />
-        <module name="corpmind-service-ingestion-orch" />
+        <module name="corpmind-spring-boot-starter-data" />
+        <module name="corpmind-spring-boot-starter-idempotency" />
         <module name="corpmind-service-chat-bff" />
         <module name="corpmind-spring-boot-starter-common" />
+        <module name="corpmind-service-auth" />
+        <module name="corpmind-spring-boot-starter-outbox" />
       </profile>
     </annotationProcessing>
     <bytecodeTargetLevel target="21">
@@ -33,12 +39,18 @@
       <module name="CorpMind-Service" options="" />
       <module name="corpmind" options="" />
       <module name="corpmind-service" options="" />
+      <module name="corpmind-service-auth" options="-parameters" />
       <module name="corpmind-service-chat-bff" options="-parameters" />
       <module name="corpmind-service-db" options="-parameters" />
       <module name="corpmind-service-gateway" options="-parameters" />
       <module name="corpmind-service-ingestion-orch" options="-parameters" />
       <module name="corpmind-spring-boot-starter-common" options="-parameters" />
       <module name="corpmind-spring-boot-starter-convention" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-data" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-gray" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-idempotency" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-observability" options="-parameters" />
+      <module name="corpmind-spring-boot-starter-outbox" options="-parameters" />
       <module name="corpmind-spring-boot-starter-user" options="-parameters" />
       <module name="corpmind-spring-boot-starter-web" options="-parameters" />
       <module name="frameworks" options="" />

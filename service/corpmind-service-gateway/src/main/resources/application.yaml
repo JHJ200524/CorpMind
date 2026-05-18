@@ -1,0 +1,114 @@
+server:
+  port: 8080
+
+spring:
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml?group=${NACOS_GROUP:DEFAULT_GROUP}
+  application:
+    name: corpmind-service-gateway
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:192.168.135.229:8848}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml
+  data:
+    redis:
+      host: ${CORPMIND_REDIS_HOST:192.168.135.229}
+      port: ${CORPMIND_REDIS_PORT:6379}
+      database: 0
+      timeout: 3s
+      password: ${CORPMIND_REDIS_PASSWORD:123456}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+corpmind:
+  gateway:
+    auth-grpc:
+      service-id: corpmind-service-auth
+      metadata-port-key: grpc.port
+      default-port: 9083
+    auth:
+      grpc:
+        service-id: corpmind-service-auth
+        metadata-port-key: grpc.port
+        default-port: 9083
+      route-permissions:
+        redis-channel: auth:route-permissions:invalidate
+        rules:
+          - id: admin-api
+            path-pattern: /api/v1/admin/**
+            methods: [GET, POST, PUT, DELETE]
+            any-role: [SYSTEM_ADMIN]
+    security:
+      route-permissions:
+        redis-channel: security:route-permissions:invalidate
+        rules:
+          - id: admin-api
+            path-pattern: /api/v1/admin/**
+            methods: [GET, POST, PUT, DELETE]
+            any-role: [SYSTEM_ADMIN]
+    routes:
+      auth-uri: lb://corpmind-service-auth
+      chat-bff-uri: lb://corpmind-service-chat-bff
+      ingestion-orch-uri: lb://corpmind-service-ingestion-orch
+      definitions:
+        - id: auth-service
+          route-key: auth
+          uri: lb://corpmind-service-auth
+          paths: [/api/v1/auth/**]
+          gray-enabled: false
+        - id: ingestion-orch-route
+          route-key: ingestion-orch
+          uri: lb://corpmind-service-ingestion-orch
+          paths: [/api/ingestion/**, /api/v1/knowledge-bases/*/documents/upload, /api/v1/knowledge-bases/*/documents/batch-upload]
+          gray-enabled: true
+        - id: chat-bff-route
+          route-key: chat-bff
+          uri: lb://corpmind-service-chat-bff
+          paths: [/api/v1/chat, /api/v1/chat/**, /api/v1/conversations/**, /api/v1/knowledge-bases/**, /api/v1/feedback/**, /api/v1/audit-logs/**]
+          gray-enabled: true
+    rate-limit:
+      enabled: true
+      trusted-proxy-headers: [X-Forwarded-For, X-Real-IP]
+      exclusions:
+        skip-options: true
+        path-patterns: [/actuator/**]
+      policies:
+        auth-login-ip:
+          replenish-rate: 2
+          burst-capacity: 4
+        auth-refresh-ip:
+          replenish-rate: 2
+          burst-capacity: 4
+        auth-wechat-ip:
+          replenish-rate: 2
+          burst-capacity: 4
+        chat-submit:
+          replenish-rate: 4
+          burst-capacity: 8
+        crud-user:
+          replenish-rate: 8
+          burst-capacity: 16
+        ingestion-admin-user:
+          replenish-rate: 4
+          burst-capacity: 8
+      concurrency:
+        chat:
+          per-user: 3
+          global: 100

@@ -58,6 +58,7 @@ public class Result<T> implements Serializable {
      */
     private String requestId;
 
+    /** 是否业务成功（{@code code == "0"}）。 */
     public boolean isSuccess() {
         return SUCCESS_CODE.equals(code);
     }

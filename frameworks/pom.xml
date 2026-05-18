@@ -17,6 +17,11 @@
         <module>convention</module>
         <module>user</module>
         <module>web</module>
+        <module>data</module>
+        <module>observability</module>
+        <module>idempotency</module>
+        <module>outbox</module>
+        <module>gray</module>
     </modules>
 
 

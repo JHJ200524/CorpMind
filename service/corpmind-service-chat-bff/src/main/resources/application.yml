@@ -2,8 +2,21 @@ server:
   port: 8081
 
 spring:
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml?group=${NACOS_GROUP:DEFAULT_GROUP}
   application:
     name: corpmind-service-chat-bff
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml
   main:
     web-application-type: reactive
   datasource:
@@ -19,24 +32,28 @@ spring:
       repositories:
         enabled: false
 
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
-  endpoint:
-    health:
-      show-details: always
-
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
   global-config:
     banner: false
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
 corpmind:
   chat-bff:
     agent-runtime:
-      base-url: ${CORPMIND_AGENT_RUNTIME_URI:http://localhost:8091}
-    ingestion-orch:
-      base-url: ${CORPMIND_INGESTION_ORCH_URI:http://localhost:8082}
+      grpc:
+        host: ${CORPMIND_AGENT_RUNTIME_GRPC_HOST:127.0.0.1}
+        port: ${CORPMIND_AGENT_RUNTIME_GRPC_PORT:9091}
+        deadline-ms: ${CORPMIND_AGENT_RUNTIME_GRPC_DEADLINE_MS:30000}

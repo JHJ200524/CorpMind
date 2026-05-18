@@ -17,15 +17,13 @@
 
 package org.nageoffer.corpmind.web;
 
-import cn.hutool.core.collection.CollectionUtil;
-import cn.hutool.core.util.StrUtil;
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.SneakyThrows;
-import lombok.extern.slf4j.Slf4j;
-
+import java.util.Optional;
 import org.nageoffer.corpmind.convention.errorcode.BaseErrorCode;
 import org.nageoffer.corpmind.convention.exception.AbstractException;
 import org.nageoffer.corpmind.convention.result.Result;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
@@ -33,26 +31,24 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-import java.util.Optional;
-
 /**
  * 全局异常处理器
  */
-@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /**
      * 拦截参数验证异常
      */
-    @SneakyThrows
     @ExceptionHandler(value = MethodArgumentNotValidException.class)
     public Result validExceptionHandler(HttpServletRequest request, MethodArgumentNotValidException ex) {
         BindingResult bindingResult = ex.getBindingResult();
-        FieldError firstFieldError = CollectionUtil.getFirst(bindingResult.getFieldErrors());
+        FieldError firstFieldError = bindingResult.getFieldErrors().isEmpty() ? null : bindingResult.getFieldErrors().getFirst();
         String exceptionStr = Optional.ofNullable(firstFieldError)
                 .map(FieldError::getDefaultMessage)
-                .orElse(StrUtil.EMPTY);
+                .orElse("");
         log.error("[{}] {} [ex] {}", request.getMethod(), getUrl(request), exceptionStr);
         return Results.failure(BaseErrorCode.CLIENT_ERROR.code(), exceptionStr);
     }
@@ -79,8 +75,9 @@ public class GlobalExceptionHandler {
         return Results.failure();
     }
 
+    /** 拼接请求 URL 与查询串，便于日志定位。 */
     private String getUrl(HttpServletRequest request) {
-        if (StringUtils.isEmpty(request.getQueryString())) {
+        if (!StringUtils.hasText(request.getQueryString())) {
             return request.getRequestURL().toString();
         }
         return request.getRequestURL().toString() + "?" + request.getQueryString();

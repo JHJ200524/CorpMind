@@ -1,427 +1,509 @@
-﻿# RAG 智能问答系统 — 微服务架构设计
+# RAG 系统微服务架构设计
 
-> **基于**: [RAG系统-PRD-需求文档.md](/C:/Users/Administrator/Desktop/文档工作区/RAG系统-PRD-需求文档.md)
-> **版本**: v1.0
+## 1. 架构摘要
 
----
+CorpMind 采用“Java 控制面 + Python AI 数据面 + 数据基础设施层”的分层架构。整体目标是让入口、业务编排、AI 推理、文档入库和数据存储边界清晰，避免 Gateway 或 BFF 承担不属于自己的复杂职责。
 
-## 1. 服务全景
+- Java 控制面：`Gateway`、`Auth Service`、`Chat-BFF`、`Ingestion-Orch`
+- Python AI 数据面：`Agent-Runtime`、`Retrieval-Svc`、`LLM-Router`、`Ingestion-Worker`
+- 数据与基础设施层：`PostgreSQL/MySQL`、`Redis`、`MinIO`、`Vector DB`、`OpenSearch/Elasticsearch`、`Redis Streams/RocketMQ`、`Prometheus/Grafana`、`Loki/ELK`
 
-共 **8 个常驻业务服务 + 1 个按需服务 + 6 个中间件**，按职责拆分为三个面：
+核心边界原则：
 
+- `Gateway` 保持薄网关，只做认证校验、限流、灰度、路由、Header 透传、租户上下文注入和粗粒度权限，不做业务编排。
+- 前端业务类接口统一走 `Client -> Gateway -> Chat-BFF`。
+- 文件上传、文档解析任务创建、入库任务查询可以走 `Client -> Gateway -> Ingestion-Orch`。
+- RAG 问答主链路由 `Chat-BFF -> Agent-Runtime -> Retrieval-Svc -> Vector DB / OpenSearch` 承接，Chat-BFF 不直接处理检索细节。
+- 文档入库链路由 `Ingestion-Orch` 负责任务编排，`Ingestion-Worker` 负责解析、分块、embedding 和索引写入。
+- `Nacos` 只承担 Java 控制面服务发现、配置中心、环境隔离和灰度基础能力，不是通信协议。
+
+## 2. 服务职责边界
+
+### 2.1 Gateway
+
+- 模块：`service/corpmind-service-gateway`
+- 默认端口：`8080`
+- 角色：统一入口、JWT 校验、粗粒度鉴权、限流、灰度、路由转发、Header 透传、租户上下文注入、Trace 注入
+
+Gateway 推荐路由口径：
+
+| 请求类型 | 推荐链路 | 说明 |
+|---|---|---|
+| 登录、登出、Token 刷新、用户上下文 | `Client -> Gateway -> Auth Service` | Auth 仍是认证与 RBAC 主服务 |
+| 聊天、会话、知识库展示、反馈、历史记录 | `Client -> Gateway -> Chat-BFF` | Chat-BFF 承接前端业务协议和会话状态 |
+| 文件上传、文档解析任务创建、接入任务查询 | `Client -> Gateway -> Ingestion-Orch` | 大文件与入库任务不绕 Chat-BFF |
+
+Gateway 不应承担：
+
+- 业务流程编排
+- 会话归属判断
+- 知识库资源级权限判断
+- 文档解析任务状态机
+- RAG 检索策略
+- LLM 调用策略
+
+Gateway 可以做粗粒度权限，例如判断用户是否允许访问 `/api/v1/admin/**`。资源级权限必须由下游业务服务二次校验。
+
+### 2.2 Auth Service
+
+- 模块：`service/corpmind-service-auth`
+- 默认 HTTP 端口：`8083`
+- 默认 gRPC 端口：`9083`
+- 角色：认证、Token、用户、角色、权限、RBAC 和用户上下文服务
+
+Auth Service 职责：
+
+- 登录 / 登出
+- Token 签发 / 刷新
+- 用户管理
+- 角色管理
+- 权限管理
+- RBAC 权限校验
+- Token introspection
+- user-context 查询
+
+对外 REST：
+
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/refresh`
+- `POST /api/v1/auth/logout`
+- `GET /api/v1/auth/me`
+- `GET /api/v1/auth/oauth/wechat/authorize-url`
+- `GET /api/v1/auth/oauth/wechat/callback`
+
+对内 gRPC：
+
+- `AuthService.IntrospectAccessToken`
+
+Auth 注册到 Nacos 时通过实例 metadata 暴露：
+
+- `grpc.port=9083`
+
+Gateway 到 Auth 的 Access Token introspection 链路保留为 gRPC：
+
+- 先按 `service-id=corpmind-service-auth` 发现实例
+- 再从实例 metadata 读取 `grpc.port`
+- 若 metadata 缺失，则回退默认端口 `9083`
+
+### 2.3 Chat-BFF
+
+- 模块：`service/corpmind-service-chat-bff`
+- 默认端口：`8081`
+- 角色：前端业务协议适配、会话落库、SSE 输出、用户上下文承接、反馈与历史记录、Agent-Runtime 调用
+
+Chat-BFF 面向前端承接：
+
+- 会话创建、查询、删除
+- 对话发送与 SSE 流式输出
+- 知识库展示与文档元数据展示
+- 用户反馈
+- 历史记录
+- 审计日志
+
+Chat-BFF 不直接承接：
+
+- 大文件传输
+- 长时间文档解析
+- 大量 chunk 数据传输
+- 具体向量检索策略
+- LLM Provider 路由策略
+
+Chat-BFF 对下游调用边界：
+
+- 对 `Agent-Runtime`：RAG 问答主链路调用，推荐 `gRPC + Protobuf`
+- 对 `Ingestion-Orch`：仅控制面 OpenFeign 调用
+
+`Chat-BFF -> Ingestion-Orch` 适合：
+
+- 创建文档接入任务
+- 查询接入任务状态
+- 查询知识库文档列表
+- 取消任务
+- 知识库变更后的刷新通知
+
+`Chat-BFF -> Ingestion-Orch` 不适合：
+
+- 大文件传输
+- 长时间文档解析
+- 大量 chunk 数据传输
+- 高频流式调用
+
+### 2.4 Ingestion-Orch
+
+- 模块：`service/corpmind-service-ingestion-orch`
+- 默认端口：`8082`
+- 角色：上传受理、入库任务编排、对象存储接入、任务状态管理、异步任务投递
+
+Ingestion-Orch 职责：
+
+- 接收上传任务
+- 校验用户是否允许上传到目标知识库
+- 保存原始文件到 `MinIO`
+- 创建 `ingestion_task`
+- 写入任务状态
+- 投递 `Redis Streams / MQ` 消息
+- 查询任务状态
+- 取消任务
+
+Ingestion-Orch 不负责：
+
+- 文档深度解析
+- chunk 切分
+- embedding 计算
+- 向量索引写入
+- 全文索引写入
+
+这些重任务交给 `Ingestion-Worker` 异步处理。
+
+### 2.5 Ingestion-Worker
+
+- 模块：`service/corpmind-service-ingestion-worker`
+- 角色：异步消费入库任务，执行文档解析、分块、向量化和索引写入
+
+Ingestion-Worker 职责：
+
+- 从 `Redis Streams / MQ` 拉取任务
+- 从 `MinIO` 下载原始文件
+- 文档解析
+- 文本清洗
+- chunk 分块
+- embedding
+- 写入 `Vector DB`
+- 写入 `OpenSearch / Elasticsearch`
+- 回写任务状态
+
+### 2.6 Agent-Runtime
+
+- 模块：`service/corpmind-service-agent-runtime`
+- 角色：RAG 问答运行时、上下文组装、工具调用编排、检索调用、LLM 调用、流式响应生成
+
+Agent-Runtime 职责：
+
+- 接收 Chat-BFF 的问答请求
+- 读取运行时上下文，可使用 `Redis` 缓存短期上下文
+- 调用 `Retrieval-Svc` 获取候选上下文
+- 组织 Prompt / Tool / Memory
+- 调用 `LLM-Router`
+- 返回流式或非流式回答结果
+
+### 2.7 Retrieval-Svc
+
+- 模块：`service/corpmind-service-retrieval-svc`
+- 角色：统一检索服务，屏蔽向量库、全文检索和混合检索实现差异
+
+Retrieval-Svc 职责：
+
+- 查询 `Vector DB`
+- 查询 `OpenSearch / Elasticsearch`
+- 混合检索
+- rerank 前后的检索结果组织
+- 返回 Agent-Runtime 可消费的上下文片段
+
+Chat-BFF 不直接调用 Retrieval-Svc，避免前端 BFF 层感知 RAG 检索细节。
+
+### 2.8 LLM-Router
+
+- 模块：`service/corpmind-service-llm-router`
+- 角色：统一 LLM Provider 适配、模型路由、降级、限流和成本控制
+
+LLM-Router 对接：
+
+- OpenAI
+- Qwen
+- DeepSeek
+- Local Model
+
+`Agent-Runtime -> LLM-Router` 推荐明确协议：
+
+- 当前阶段：`HTTP` 优先，便于调试和快速落地
+- 后续优化：可替换为 `gRPC + Protobuf`
+
+不建议长期使用泛化的 `service call` 表述，文档中应明确协议选择和演进方向。
+
+## 3. 权限与 Header 传递
+
+推荐权限链路：
+
+```text
+Client
+  -> Gateway
+      1. 校验 JWT
+      2. 提取 userId / domainId / roleCodes
+      3. 注入请求头
+         X-User-Id
+         X-Domain-Id
+         X-Role-Codes
+         X-Trace-Id
+  -> 下游服务
+      4. 下游服务做业务级权限校验
 ```
-┌─────────────────────────────────────────────────┐
-│                  控制面 (Java)                    │
-│   Gateway · Chat-BFF · Ingestion-Orch           │
-├─────────────────────────────────────────────────┤
-│                  数据面 (Python)                  │
-│   Retrieval-Svc · Agent-Runtime (含 LLM-Router 模块)   │
-│   Ingestion-Worker · MCP-Servers (按需)                │
-├─────────────────────────────────────────────────┤
-│                  评测面 (Python)                  │
-│   Eval-Judge                                    │
-├─────────────────────────────────────────────────┤
-│                  基础设施                         │
-│   PG · Qdrant · Redis · MinIO · Ollama · Nginx  │
-└─────────────────────────────────────────────────┘
+
+Gateway 只做粗粒度权限控制，例如：
+
+- 用户是否已登录
+- Token 是否有效
+- 用户是否允许访问 `/api/v1/admin/**`
+- 当前租户是否允许访问该网关路由
+
+业务服务必须做资源级权限校验：
+
+| 服务 | 必须校验的业务权限 |
+|---|---|
+| Chat-BFF | 用户能否访问当前 session |
+| Chat-BFF | 用户能否查看当前 kbId |
+| Chat-BFF | 用户是否属于当前 domainId |
+| Ingestion-Orch | 用户能否上传到目标知识库 |
+| Ingestion-Orch | 用户能否查询或取消目标 ingestion task |
+| Agent-Runtime | 用户上下文是否允许使用目标知识库参与问答 |
+| Retrieval-Svc | 检索范围是否受 domainId / kbId 限制 |
+
+结论：Gateway 不能替代业务服务内的权限判断。RBAC 归 Auth 管，资源级权限归各业务服务二次校验。
+
+## 4. 服务间协议矩阵
+
+| 来源 -> 目标 | 发现方式 | 通信协议 | 说明 |
+|---|---|---|---|
+| Client -> Gateway | DNS / 固定入口 | HTTP / HTTPS / SSE | 前端统一入口 |
+| Gateway -> Auth Service | Nacos | HTTP 代理 / gRPC | Auth REST 代理；Token introspection 走 gRPC |
+| Gateway -> Chat-BFF | Nacos | HTTP / SSE | 聊天、会话、知识库展示、反馈、历史记录 |
+| Gateway -> Ingestion-Orch | Nacos | HTTP | 文件上传、解析任务创建、接入任务查询 |
+| Chat-BFF -> Ingestion-Orch | Nacos | OpenFeign | 只做控制面调用，不传大文件和大量 chunk |
+| Chat-BFF -> Agent-Runtime | 显式配置 | gRPC + Protobuf | RAG 问答主链路入口 |
+| Agent-Runtime -> Retrieval-Svc | 显式配置 | gRPC + Protobuf | Python AI 内部检索调用 |
+| Agent-Runtime -> LLM-Router | 显式配置 | HTTP / gRPC | 当前优先 HTTP，后续可替换为 gRPC |
+| Ingestion-Orch -> MinIO | 显式配置 | S3-compatible HTTP API | 保存原始文件 |
+| Ingestion-Orch -> Ingestion-Worker | Redis Streams / MQ | 异步消息 | 投递入库任务 |
+| Ingestion-Worker -> MinIO | 显式配置 | S3-compatible HTTP API | 下载原始文件 |
+| Ingestion-Worker -> Vector DB | 显式配置 | SDK / HTTP / gRPC | 写入向量索引 |
+| Ingestion-Worker -> OpenSearch | 显式配置 | HTTP | 写入全文索引 |
+| Retrieval-Svc -> Vector DB | 显式配置 | SDK / HTTP / gRPC | 向量检索 |
+| Retrieval-Svc -> OpenSearch | 显式配置 | HTTP | 全文检索 |
+
+重点说明：
+
+- `Nacos` 不是通信协议，只负责服务发现与配置管理。
+- `Chat-BFF -> Ingestion-Orch` 使用 OpenFeign，但仅限控制面。
+- `Agent-Runtime -> LLM-Router` 不再写成泛化 `service call`，当前按 `HTTP / gRPC` 描述。
+- Python AI 服务当前不强行描述为已接入 Nacos，避免文档和实现不一致。
+
+## 5. 数据与基础设施层
+
+RAG 系统必须明确数据放在哪里，否则服务调用图无法支撑生产级评审。
+
+| 组件 | 主要用途 | 典型访问方 |
+|---|---|---|
+| `PostgreSQL / MySQL` | 用户、角色、权限、知识库、文档元数据、会话、反馈、入库任务状态 | Auth、Chat-BFF、Ingestion-Orch |
+| `Redis` | 会话短期上下文、限流、缓存、并发控制、运行时状态 | Gateway、Chat-BFF、Agent-Runtime |
+| `Redis Streams / RocketMQ` | 入库异步任务投递 | Ingestion-Orch、Ingestion-Worker |
+| `MinIO` | 原始文件与解析中间产物对象存储 | Ingestion-Orch、Ingestion-Worker、Chat-BFF |
+| `Vector DB` | 向量索引，示例：Milvus / pgvector | Ingestion-Worker、Retrieval-Svc |
+| `OpenSearch / Elasticsearch` | 全文索引、关键词检索、混合检索 | Ingestion-Worker、Retrieval-Svc |
+| `Prometheus + Grafana` | 指标采集、监控看板、告警 | Gateway、Java 服务、Python 服务 |
+| `Loki / ELK` | 日志采集、检索、排障 | Gateway、Java 服务、Python 服务 |
+
+推荐数据归属：
+
+- Auth 数据：用户、角色、权限、Token 相关状态，落 `PostgreSQL / MySQL`
+- Chat-BFF 数据：会话、消息、反馈、审计日志、知识库展示元数据，落 `PostgreSQL / MySQL`
+- Ingestion-Orch 数据：`ingestion_task`、上传记录、任务状态，落 `PostgreSQL / MySQL`
+- 原始文件：落 `MinIO`
+- 向量：落 `Vector DB`
+- 全文索引：落 `OpenSearch / Elasticsearch`
+- 短期运行时上下文：落 `Redis`
+
+## 6. 入库异步链路
+
+推荐文档入库链路：
+
+```text
+Client
+  -> Gateway
+  -> Ingestion-Orch
+  -> MinIO 保存原始文件
+  -> PostgreSQL/MySQL 创建 ingestion_task
+  -> Redis Streams / MQ 投递任务
+  -> Ingestion-Worker
+  -> MinIO 下载原始文件
+  -> 文档解析 / Chunk / Embedding
+  -> Vector DB
+  -> OpenSearch / Elasticsearch
+  -> PostgreSQL/MySQL 更新任务状态
 ```
 
----
+该链路的关键点：
 
-## 2. 服务边界定义
+- 文件内容不要塞进数据库。
+- 大文件不要通过 `Chat-BFF -> Ingestion-Orch` 传输。
+- 服务之间不要同步传大量文档内容或 chunk。
+- 文档解析、向量化、索引写入必须异步化。
+- Ingestion-Orch 负责状态机与任务投递，Ingestion-Worker 负责重计算。
 
-### 2.1 Gateway（网关 + 认证授权）
+## 7. 服务发现与配置
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Spring Cloud Gateway + Spring Security |
-| **端口** | 8080 |
-| **职责** | 统一入口、路由转发、JWT 校验、RBAC 鉴权、令牌桶限流、CORS |
-| **数据主权** | 无独立存储，只持有 JWT 公钥和 RBAC 规则缓存 |
-| **上游** | React 前端 |
-| **下游** | Chat-BFF、Agent-Runtime（SSE 直通）、Retrieval-Svc（管理 API） |
-| **边界清晰点** | 不处理业务逻辑，不做数据转换，纯粹的路由 + 安全层 |
-| **为何独立** | 安全层与业务层解耦；面试展示网关模式；限流和认证集中管控 |
+Java 控制面服务统一接入 Nacos：
 
----
+- `Gateway`
+- `Auth Service`
+- `Chat-BFF`
+- `Ingestion-Orch`
 
-### 2.2 Chat-BFF（对话 BFF + 知识库管理）
+Java 侧统一使用：
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Spring Boot 3 + WebFlux（SSE） |
-| **端口** | 8081 |
-| **职责** | 对话会话管理、SSE 流式代理、知识库 CRUD、审计日志写入、反馈收集、Catalog 配置管理（合并） |
-| **数据主权** | `conversations`、`sessions`、`knowledge_bases`、`documents_meta`、`audit_logs`、`feedback` 表 —— 均属此类 |
-| **上游** | Gateway |
-| **下游** | Agent-Runtime（gRPC/HTTP）、PostgreSQL、Redis |
-| **边界清晰点** | 只做 BFF 编排和元数据管理，不做 AI 推理，不做向量检索 |
-| **为何独立** | Java 生态对 Web 层、事务管理、审计日志有天然优势；合并 Catalog（低频配置下发）减少部署单元 |
+- `spring-cloud-starter-alibaba-nacos-discovery`
+- `spring-cloud-starter-alibaba-nacos-config`
+- `spring-cloud-starter-loadbalancer`
+- `spring-cloud-starter-openfeign`，仅 Chat-BFF 对 Ingestion-Orch 等 Java 内部调用需要
 
----
+统一环境变量：
 
-### 2.3 Ingestion-Orch（入库编排）
+- `NACOS_SERVER_ADDR`
+- `NACOS_NAMESPACE`
+- `NACOS_GROUP`
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Spring Boot 3 |
-| **端口** | 8082 |
-| **职责** | 文档上传接收、入库任务状态机编排、MinIO 文件管理、任务进度查询 |
-| **数据主权** | `ingestion_tasks` 表 —— 任务状态、进度、错误信息 |
-| **上游** | Chat-BFF（通过 REST） |
-| **下游** | MinIO、Redis（投递任务到队列） |
-| **边界清晰点** | 不做解析、不分块、不向量化；只编排流程和追踪状态 |
-| **边界清晰点** | 不做解析、不分块、不向量化；只编排流程和追踪状态；创建任务时从 knowledge_bases 读取分块策略注入任务消息 |
+Python AI 服务发现状态：
 
----
+- `Agent-Runtime`
+- `Retrieval-Svc`
+- `LLM-Router`
+- `Ingestion-Worker`
 
-### 2.4 Retrieval-Svc（检索服务 + 重排序）
+当前阶段建议按“显式配置 / 固定地址”描述，不在架构图里强行画成已注册到 Nacos。后续可以统一纳入：
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Python FastAPI |
-| **端口** | 8090 |
-| **职责** | 向量检索（ANN）、BM25 关键词检索、RRF 融合、Cross-Encoder Rerank（合并）、查询重写调用 |
-| **数据主权** | 只读 Qdrant；不存储业务数据 |
-| **上游** | Agent-Runtime（gRPC/HTTP）、Gateway（管理 API） |
-| **下游** | Qdrant、LLM-Router（用于查询重写的小模型调用） |
-| **边界清晰点** | 纯粹的检索管道：多路召回 → 融合 → 精排 → 返回 top-k 块 |
-| **为何独立** | 核心检索链路是系统的性能瓶颈和亮点，Python 生态（sentence-transformers、FlagEmbedding）在 NLP/NN 上有不可替代性 |
-| **为何合并 Rerank** | Rerank 就是检索管道末尾的一个步骤，独立部署徒增 RPC 开销 |
+- Nacos
+- Kubernetes Service Discovery
+- Consul
+- 其他服务发现方案
 
----
+文档表述原则：
 
-### 2.5 Agent-Runtime（Agent 运行时）
+- 已实现的 Java 控制面 Nacos 接入可以明确写成当前能力。
+- Python AI 面如果尚未完成注册发现，不应写成已全量接入 Nacos。
+- “服务发现”和“通信协议”必须分开描述。
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Python FastAPI + LangGraph |
-| **端口** | 8091 |
-| **职责** | 接收对话请求、LangGraph 状态机编排、Function Calling 工具调度、SSE 流式输出、会话上下文管理（Redis） |
-| **数据主权** | 会话上下文缓存在 Redis；不持持久业务数据 |
-| **上游** | Chat-BFF（gRPC/HTTP） |
-| **下游** | Retrieval-Svc、LLM-Router、MCP-Servers（按需）、Redis |
-| **边界清晰点** | Agent 的核心：思考 → 工具调用 → 观察 → 生成 循环。不做检索，不做模型推理 |
-| **为何独立** | LangGraph 是 Python 生态专属，Agent 状态机复杂度独立增长 |
+## 8. gRPC / Proto 契约
 
----
+共享协议文件：
 
-### 2.6 LLM-Router（LLM 路由）
+- `docs/proto/rag.proto`
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Python FastAPI |
-| **端口** | 8092 |
-| **职责** | 按问题类型/复杂度路由到不同模型（本地 Ollama / 云端 OpenAI API / DeepSeek）、Embedding 模型调用代理、统一 LLM 调用接口 |
-| **数据主权** | 无持久存储；路由策略配置 |
-| **上游** | Agent-Runtime、Retrieval-Svc、Ingestion-Worker |
-| **下游** | Ollama、OpenAI API |
-| **边界清晰点** | 唯一直接与 LLM/Embedding 模型通信的服务；屏蔽底层模型差异 |
-| **为何可选独立** | 轻量时可作为 Agent-Runtime 的 Python 子模块部署（代码模块分离、部署合一），避免额外 RPC 开销；QPS > 20 或需要多模型 AB 测试时可拆分独立部署 |
+该文件是跨服务共享契约，而不是 Chat-BFF 私有协议。
 
----
+Java 生成包名：
 
-### 2.7 Ingestion-Worker（入库 Worker）
+- `org.nageoffer.corpmind.proto.rag.v1`
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Python Celery |
-| **端口** | 无（消费 Redis 队列） |
-| **职责** | 消费入库任务、多格式文档解析、智能分块、调用 LLM-Router 做向量化、写入 Qdrant + PostgreSQL 完成标记 |
-| **数据主权** | 更新 `ingestion_tasks` 状态；写入 Qdrant 向量 + PG 元数据 |
-| **上游** | Redis Streams（由 Ingestion-Orch 投递） |
-| **下游** | MinIO（读取源文件）、LLM-Router（Embedding）、Qdrant、PostgreSQL |
-| **下游** | MinIO（读取源文件）、LLM-Router（Embedding）、Qdrant、PostgreSQL |
-| **边界清晰点** | 纯粹的数据处理管道：解析 → 分块 → 向量化 → 存储 |
-| **为何独立** | 异步解耦上传和检索；Python 生态在文档解析（PyMuPDF、python-docx、PaddleOCR）上有压倒性优势 |
-| **分块策略配置** | 每个 document_type 可独立配置 chunk_size、overlap、分块策略（语义/固定窗口/递归）；在 `knowledge_bases` 表中存储策略配置，Ingestion-Orch 创建任务时注入 |
+协议归属：
 
-### 2.8 MCP-Servers（MCP 工具服务）
+- `AuthService`：Java 控制面内部 gRPC，用于 Token introspection
+- `AgentRuntimeService`：Chat-BFF 到 Agent-Runtime 的核心问答契约
+- `RetrievalService`：Agent-Runtime 到 Retrieval-Svc 的检索契约
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Python FastAPI + MCP 协议 |
-| **端口** | 8093-8095（按需多实例） |
-| **职责** | 提供 Agent 可调用的外部工具：企业搜索、计算器、API 网关代理、代码执行沙箱 |
-| **数据主权** | 无持久存储 |
-| **上游** | Agent-Runtime（MCP 协议） |
-| **下游** | 外部 API、内部系统 |
-| **边界清晰点** | 每个 MCP Server 是一个独立的工具能力单元 |
-| **为何独立** | MCP 协议要求工具提供方与消费方解耦；按需启停，不纳入默认 docker-compose 部署 —— P2 特性仅在需要演示 Agent 工具调用时启动 |
+当前真实状态应按以下口径描述：
 
----
+- Java 侧 proto import 已对齐到共享包名。
+- `rag.proto` 已成为当前 Java 代码的统一契约来源。
+- Python 服务端实现与全链路联调仍需要按实际进度补齐。
 
-### 2.9 Eval-Judge（离线评测）
+不能把当前状态描述成“Java 与 Python gRPC 已经全链路落地并联通”。
 
-| 维度 | 内容 |
-|------|------|
-| **技术栈** | Python Celery Beat 定时任务 |
-| **端口** | 无 |
-| **职责** | 定期拉取反馈数据、构造评测集、运行 RAGAS 指标（Faithfulness/Relevancy/Context Recall）、生成评测报告、写入评测看板数据 |
-| **数据主权** | 评测结果写入 PG `eval_results` 表 |
-| **上游** | PostgreSQL（拉取反馈和对话记录） |
-| **下游** | LLM-Router、Retrieval-Svc |
-| **边界清晰点** | 只读已有数据，只写评测结果；完全离线，不影响在线链路 |
-| **为何常驻** | Celery Beat 定时调度，不占用常驻资源即可 |
-
----
-
-## 3. 服务间通信矩阵
-
-| 源 → 目标 | 协议 | 场景 |
-|-----------|------|------|
-| Gateway → Chat-BFF | HTTP REST | 所有 CRUD 和管理操作 |
-| Gateway → Agent-Runtime | HTTP (SSE 直通) | 流式对话 |
-| Chat-BFF → Agent-Runtime | gRPC / HTTP | 对话编排请求 |
-| Chat-BFF → Ingestion-Orch | HTTP REST | 触发文档上传 |
-| Ingestion-Orch → Ingestion-Worker | Redis Streams | 异步任务投递 |
-| Agent-Runtime → Retrieval-Svc | gRPC | 检索请求（低延迟要求） |
-| Agent-Runtime → LLM-Router | HTTP REST | LLM 生成请求 |
-| Agent-Runtime → MCP-Servers | MCP 协议 | 工具调用 |
-| Agent-Runtime → Redis | - | 会话上下文读写 |
-| Retrieval-Svc → LLM-Router | HTTP REST | 查询重写、Rerank |
-| Ingestion-Worker → LLM-Router | HTTP REST | Embedding 向量化 |
-| Ingestion-Worker → Qdrant | gRPC | 向量写入与索引 |
-| Eval-Judge → LLM-Router | HTTP REST | 评测 LLM 调用 |
-
----
-
-## 4. 架构图
-
-### 4.1 微服务拓扑（完整版）
+## 9. 拓扑图
 
 ```mermaid
-flowchart TB
-    subgraph Client["🖥️ 客户端"]
-        WEB["React + Vite<br/>Ant Design Pro"]
+flowchart LR
+    Client["Client / Frontend"] --> GW["Spring Cloud Gateway"]
+
+    subgraph JavaPlane["Java 控制面"]
+        GW
+        AUTH["Auth Service<br/>认证 / RBAC / Token"]
+        BFF["Chat-BFF<br/>会话 / SSE / 反馈 / 历史"]
+        ORCH["Ingestion-Orch<br/>上传 / 任务编排 / 状态"]
     end
 
-    subgraph Gateway["🔐 网关层 | :8080"]
-        GW["Spring Cloud Gateway<br/>路由 · 限流 · CORS"]
-        AUTH["Spring Security<br/>JWT · RBAC"]
-        GW -.->|鉴权| AUTH
+    subgraph PythonPlane["Python AI 数据面"]
+        AR["Agent-Runtime<br/>RAG 运行时"]
+        RET["Retrieval-Svc<br/>混合检索"]
+        LLM["LLM-Router<br/>模型路由"]
+        WORKER["Ingestion-Worker<br/>解析 / Chunk / Embedding"]
     end
 
-    subgraph Control["⚙️ 控制面 — Java"]
-        BFF["Chat-BFF :8081<br/>Spring Boot · WebFlux<br/>会话 · 审计 · 知识库CRUD<br/>反馈 · Catalog"]
-        ORCH["Ingestion-Orch :8082<br/>Spring Boot<br/>状态机 · MinIO管理"]
+    subgraph DataInfra["数据与基础设施层"]
+        DB["PostgreSQL / MySQL"]
+        REDIS["Redis"]
+        MQ["Redis Streams / RocketMQ"]
+        MINIO["MinIO"]
+        VDB["Vector DB<br/>Milvus / pgvector"]
+        SEARCH["OpenSearch / Elasticsearch"]
+        OBS["Prometheus / Grafana<br/>Loki / ELK"]
     end
 
-    subgraph Data["🧠 数据面 — Python"]
-        AGENT["Agent-Runtime :8091<br/>FastAPI · LangGraph<br/>状态机 · Function Calling<br/>SSE流式"]
-        RET["Retrieval-Svc :8090<br/>FastAPI<br/>向量检索 · BM25<br/>RRF融合 · Rerank"]
-        ROUTER["LLM-Router :8092<br/>FastAPI (内嵌Agent-Runtime)<br/>模型路由 · Embedding代理<br/>Ollama / OpenAI / DeepSeek"]
-        WORKER["Ingestion-Worker<br/>Celery · 消费Redis队列<br/>解析 · 分块 · 向量化"]
-        MCP["MCP-Servers :8093+<br/>FastAPI · MCP协议<br/>搜索 · 计算器 · API代理"]
+    subgraph Discovery["服务发现与配置"]
+        NACOS["Nacos<br/>Java 控制面注册 / 配置"]
     end
 
-    subgraph Eval["📊 评测面"]
-        EVAL["Eval-Judge<br/>Celery Beat 定时<br/>RAGAS · 报告生成"]
-    end
+    GW -->|lb:// + HTTP| AUTH
+    GW -->|lb:// + HTTP/SSE| BFF
+    GW -->|lb:// + HTTP| ORCH
+    GW -->|gRPC introspection| AUTH
 
-    subgraph Infra["🗄️ 基础设施 — Docker Compose"]
-        Ollama["Ollama<br/>qwen2:7b · bge-m3"]
-        PG[("PostgreSQL<br/>RLS · 业务数据<br/>审计日志")]
-        QDR[("Qdrant<br/>向量库 · ANN检索")]
-        RD[("Redis<br/>会话缓存 · 消息队列<br/>Celery Broker")]
-        OBJ[("MinIO<br/>S3兼容 · 源文件")]
-        Nginx["Nginx<br/>前端静态资源"]
-    end
+    BFF -->|gRPC + Protobuf| AR
+    BFF -->|OpenFeign 控制面| ORCH
+    AR -->|gRPC + Protobuf| RET
+    AR -->|HTTP 优先 / 后续 gRPC| LLM
 
-    %% 流量路径
-    WEB -->|HTTPS| GW
-    GW -->|REST| BFF
-    GW -->|SSE直通| AGENT
+    ORCH -->|保存原始文件| MINIO
+    ORCH -->|创建 / 更新任务| DB
+    ORCH -->|投递任务| MQ
+    MQ -->|异步消费| WORKER
+    WORKER -->|下载原始文件| MINIO
+    WORKER -->|写入向量| VDB
+    WORKER -->|写入全文索引| SEARCH
+    WORKER -->|回写任务状态| DB
 
-    BFF -->|gRPC| AGENT
-    BFF -->|REST| ORCH
-    BFF -->|读写| PG
-    BFF -->|会话| RD
+    AUTH -->|用户 / 角色 / 权限| DB
+    BFF -->|会话 / 反馈 / 知识库元数据| DB
+    AR -->|运行时上下文| REDIS
+    RET -->|向量检索| VDB
+    RET -->|全文检索| SEARCH
 
-    ORCH -->|投递任务| RD
-    ORCH -->|上传文件| OBJ
-
-    AGENT -->|gRPC| RET
-    AGENT -->|REST| ROUTER
-    AGENT -.->|MCP协议| MCP
-    AGENT -->|会话上下文| RD
-
-    RET -->|向量检索| QDR
-    RET -->|查询重写| ROUTER
-
-    ROUTER -->|推理| Ollama
-
-    WORKER -->|消费任务| RD
-    WORKER -->|读取源文件| OBJ
-    WORKER -->|Embedding| ROUTER
-    WORKER -->|写入向量| QDR
-    WORKER -->|更新状态| PG
-
-    MCP -.->|调用| ROUTER
-
-    EVAL -->|拉取数据| PG
-    EVAL -->|评测调用| ROUTER
-    EVAL -->|检索验证| RET
-
-    WEB -->|静态资源| Nginx
+    JavaPlane -.注册 / 配置.-> NACOS
+    JavaPlane -.指标 / 日志.-> OBS
+    PythonPlane -.指标 / 日志.-> OBS
 ```
 
-### 4.2 核心数据流（问答链路，含延迟预算）
+## 10. 当前实现边界
 
-```mermaid
-sequenceDiagram
-    actor User as 👤 用户
-    participant GW as Gateway<br/>:8080
-    participant BFF as Chat-BFF<br/>:8081
-    participant Agent as Agent-Runtime<br/>:8091
-    participant Ret as Retrieval-Svc<br/>:8090
-    participant Router as LLM-Router<br/>:8092 (模块内嵌)
-    participant QDR as Qdrant
-    participant LLM as Ollama
+### 已完成或已有明确实现基础
 
-    User->>GW: POST /chat (SSE)
-    Note over GW: JWT校验 + RBAC <50ms
-    GW->>BFF: 转发（非SSE路径则走此）
-    GW->>Agent: SSE直通（对话路径）
+- Java 控制面 4 个服务已统一接入 Nacos 注册中心 / 配置中心。
+- Gateway 通过 `lb://` 路由连接 Auth、Chat-BFF、Ingestion-Orch。
+- Gateway 不再承载本地 Auth 主业务，只保留入口代理和 gRPC Token introspection。
+- Auth gRPC 端口通过 `Nacos metadata.grpc.port` 暴露。
+- Chat-BFF 已按 `interfaces/rest`、`application`、`domain`、`infrastructure/persistence`、`infrastructure/grpc` 分层重建，承接 `/api/v1/chat`、`/api/v1/chat/completions`、`/api/v1/conversations/**`、`/api/v1/knowledge-bases/**`、`/api/v1/feedback`、`/api/v1/audit-logs`。
+- Chat-BFF 通过 `docs/proto/rag.proto` 生成的 `AgentRuntimeService` gRPC 客户端调用 Agent-Runtime，SSE 事件固定为 `start`、`token`、`citation`、`tool_call`、`tool_result`、`done`、`error`。
+- Chat-BFF 使用 `knowledge_bases`、`documents_meta`、`sessions`、`conversations`、`feedback`、`audit_logs` 现有表；删除类操作按状态软删除，不新增迁移。
+- Gateway 已同步 Chat-BFF 路由、CRUD 限流以及 `/api/v1/chat`、`/api/v1/chat/completions` 的 chat QPS / 并发控制。
+- `docs/proto/rag.proto` 已切到共享公共包名，并追加 Chat-BFF 所需的 `turn_id` 与显式 stream start 事件字段。
+- Ingestion-Orch 已具备 MinIO 配置、任务实体与 Redis Streams 投递抽象基础。
 
-    Agent->>Agent: LangGraph 状态机启动
-    Agent->>Ret: gRPC 检索请求
-    Note over Ret: 查询重写 → 向量检索 + BM25
-    Ret->>QDR: ANN 向量检索 <100ms
-    Ret->>Router: BM25 关键词扩展
-    Ret->>Ret: RRF 融合 + Rerank <200ms
-    Ret-->>Agent: Top-K 文档块（含引用）
+### 当前差距
 
-    Agent->>Router: LLM Chat Completions
-    Router->>LLM: /api/generate (stream)
-    LLM-->>Router: token stream
-    Router-->>Agent: token stream
+- Python `Agent-Runtime` 的 gRPC server 仍需补齐，当前 Java Chat-BFF 已完成客户端与契约侧实现，但不能描述为端到端 gRPC 已联通。
+- Python `Retrieval-Svc` 的 gRPC server 与全链路联调仍需按实际进度补齐。
+- Ingestion-Orch 的上传、建任务、查任务与 Worker 消费语义仍有继续完善空间。
+- Ingestion-Worker 的文档解析、chunk、embedding、向量库写入、OpenSearch 写入需要继续落地。
+- Python AI 面最终服务发现方案尚未统一，当前文档按显式配置 / 固定地址描述。
+- 监控、日志、Trace 链路需要后续在部署与运行时配置中补齐。
 
-    Agent-->>User: SSE 流式返回 + 引用溯源
-    Note over Agent: 首Token <2s<br/>完整回答 <8s
+## 11. 结论
 
-    Agent->>BFF: 异步写审计日志
-    BFF->>BFF: 记入 PostgreSQL
-```
+优化后的架构边界是：
 
-### 4.3 文档入库链路（异步解耦）
+- Gateway 保持薄，不做业务编排。
+- RBAC 归 Auth Service，资源级权限由各业务服务二次校验。
+- Chat-BFF 负责前端业务协议、会话、SSE 和 Agent-Runtime 调用，不直接处理检索细节。
+- Ingestion-Orch 负责入库任务编排，Ingestion-Worker 负责解析、分块、embedding 和索引写入。
+- 原始文件进入 MinIO，任务状态进入关系型数据库，向量进入 Vector DB，全文索引进入 OpenSearch / Elasticsearch。
+- Java 控制面接入 Nacos；Python AI 面当前按显式配置描述，后续再统一服务发现。
+- `Agent-Runtime -> LLM-Router` 明确为 HTTP / gRPC，当前优先 HTTP，后续可演进为 gRPC。
 
-```mermaid
-sequenceDiagram
-    actor User as 👤 用户
-    participant BFF as Chat-BFF
-    participant Orch as Ingestion-Orch
-    participant OBJ as MinIO
-    participant RD as Redis
-    participant Worker as Ingestion-Worker
-    participant Router as LLM-Router (模块内嵌)
-    participant QDR as Qdrant
-    participant PG as PostgreSQL
-
-    User->>BFF: POST /upload (multipart)
-    BFF->>Orch: 创建入库任务
-
-    Orch->>OBJ: 上传源文件
-    Orch->>PG: 写入 task (status=PENDING)
-    Orch->>RD: 投递任务到 Stream
-    Orch-->>BFF: task_id + 状态
-
-    BFF-->>User: {"task_id": "xxx", "status": "processing"}
-
-    RD-->>Worker: 消费任务消息
-    Worker->>OBJ: 下载源文件
-    Worker->>Worker: 格式解析 (PDF/Word/...)
-    Worker->>Worker: 智能分块 (语义/固定窗口)
-    Worker->>Router: POST /embed (批量向量化)
-    Router-->>Worker: embeddings[]
-    Worker->>QDR: 写入向量 + payload
-    Worker->>PG: 更新 task (status=DONE)
-    Worker->>RD: 发布完成通知
-
-    Note over Orch,User: 前端轮询 task_id 获取进度或 WebSocket 推送
-```
-
----
-
-### 4.4 文档预览处理流程 (F-13)
-
-| 文档类型 | 预览方式 | 架构实现 |
-|---------|---------|---------|
-| PDF | 在线预览 + 命中高亮 | MinIO 直链 + PDF.js 前端渲染；高亮位置由 Retrieval-Svc 返回的 page_number + bbox 标注 |
-| TXT / MD / HTML | 文本预览 + 命中高亮 | Chat-BFF 读取 PG 存储的原始文本，返回给前端渲染；高亮词由 Retrieval-Svc 返回的 chunk 偏移量标注 |
-| 图片 (PNG/JPG) | 缩略图 + 原图 | MinIO 直链，Nginx 代理带过期签名的 URL；Chat-BFF 存储图片元数据 |
-| DOCX / PPTX / XLSX | 提供下载链接 | 暂不实现在线编辑预览，仅 MinIO 下载直链 |
-
-**关键设计**：文档预览的源文件统一存放在 MinIO，前端通过 Chat-BFF 获取临时访问令牌或签名 URL，避免 Gateway 暴露内部存储地址。
-
----
-
-
-### 4.5 端到端延迟预算分解
-
-> **目标**: 首 Token < 2s，完整回答 < 8s（~1k tokens）
-
-| 阶段 | 参与服务 | 预算 | 说明 |
-|------|---------|------|------|
-| ① 认证 | Gateway | <50ms | JWT 公钥本地缓存验证，无 DB 查询 |
-| ② 会话与编排 | Agent-Runtime | <100ms | LangGraph 状态机启动 + 上下文组装 |
-| ③ 查询重写 | Agent-Runtime →(+LLM-Router 模块) | <150ms | 小模型 query rewrite，可选 |
-| ④ 向量检索 | Retrieval-Svc → Qdrant | <100ms | ANN 检索 HNSW 索引，P99 < 300ms |
-| ⑤ BM25 检索 | Retrieval-Svc (本地) | <50ms | 内置 BM25 全文检索 |
-| ⑥ RRF 融合 + Rerank | Retrieval-Svc | <200ms | RRF 融合权重 + 精排模型重排 |
-| ⑦ LLM 首 Token | Agent-Runtime → Ollama | <1.5s | 本地 qwen2:7b，流式首 Token |
-| ⑧ 后续 Token | Ollama → Agent-Runtime | ~6s / 1k tok | ~150 tok/s 吞吐 |
-| ⑨ 引用溯源 | Agent-Runtime + Retrieval-Svc | <50ms | 将 Top-K chunk 元数据附加到响应 |
-| **首 Token 合计** | ①→②→③→④/⑤→⑥→⑦ | **~2s** | |
-| **完整回答合计** | ①→②→③→④/⑤→⑥→⑦→⑧ | **~8s** | |
-
-**关键观察**:
-- ⑧ 是占比最长的阶段（~6s），但这是 LLM 推理的固有延迟，不由架构设计决定
-- ③~⑥ 是多路召回 + 精排的耗时（~500ms），是 RAG 区别于纯 LLM 对话的代价
-- 独立服务的 RPC 开销在本地部署时 <10ms/跳，不会成为瓶颈
-- 如果使用云端 API（而非本地 Ollama），⑦ 和 ⑧ 的延迟取决于网络和 API 响应时间
-
----
-
-
-## 5. 数据主权总结
-
-| 数据 | 归属服务 | 存储 |
-|------|---------|------|
-| 用户/角色/权限 | Chat-BFF（Auth 模块内嵌） | PostgreSQL |
-| 知识库/文档元数据 | Chat-BFF | PostgreSQL |
-| 对话记录/会话 | Chat-BFF（持久）+ Agent-Runtime（缓存） | PostgreSQL + Redis |
-| 审计日志 | Chat-BFF | PostgreSQL |
-| 反馈数据 | Chat-BFF | PostgreSQL |
-| 入库任务状态 | Ingestion-Orch + Ingestion-Worker | PostgreSQL |
-| 向量/文档块 | Ingestion-Worker（写）、Retrieval-Svc（读） | Qdrant |
-| 源文件 | Ingestion-Orch（写）、Ingestion-Worker（读） | MinIO |
-| 会话上下文 | Agent-Runtime | Redis |
-| 评测结果 | Eval-Judge | PostgreSQL |
-| 路由策略/模型配置 | Agent-Runtime（LLM-Router 模块内嵌） | 配置文件 |
-
----
-
-## 6. 扩展策略
-
-| 服务 | 扩展方式 | 触发条件 |
-|------|---------|---------|
-| Gateway | 水平扩展（无状态） | QPS > 50 |
-| Chat-BFF | 水平扩展（无状态） | QPS > 20 |
-| Ingestion-Orch | 水平扩展（无状态） | 并发上传 > 10 |
-| Retrieval-Svc | 水平扩展 + Qdrant 分布式 | 向量数 > 500 万 |
-| Agent-Runtime | 水平扩展（会话粘性） | 并发对话 > 20 |
-| Agent-Runtime（含 LLM-Router 模块） | 水平扩展（会话粘性） | 并发对话 > 20 |
-| Ingestion-Worker | 增加 Celery Worker 数 | 入库积压 > 50 任务 |
-| MCP-Servers | 按需启停 | Agent 工具调用频率 |
-
----
-
-## 7. 面试话术要点
-
-1. **"为什么是 8+1 个服务而不是 3 个？"**
-   → 每个服务映射一个明确的业务边界。Java 负责事务性控制面，Python 负责 AI 数据面。合并同质功能（Rerank 入 Retrieval、Catalog 入 BFF、LLM-Router 入 Agent-Runtime），保留异构边界。8 个常驻服务 + 1 个按需服务（MCP-Servers），实际运行的服务并不多。
-
-   → Docker Compose 一键部署，8 个常驻服务在 16GB 笔记本上跑得很稳。服务多不代表运维重——我们通过合并同类项把容器数从 16 降到 8，但保留了清晰的代码模块边界。
-3. **"LLM-Router 为什么不完全独立？"**
-   → 它作为 Agent-Runtime 的内嵌 Python 模块部署（代码边界清晰，部署合一），避免 QPS 8-12 的低并发场景下额外 RPC 开销。同时保留了独立拆分的可能性——当 QPS > 20 或需要多模型 AB 测试时，简单改几行配置就能抽出独立服务。
+这份文档描述的是“推荐生产级目标架构 + 当前仓库真实实现边界”，不把尚未完成的 Python 服务发现、gRPC server 或入库 Worker 全链路提前写成已完成能力。

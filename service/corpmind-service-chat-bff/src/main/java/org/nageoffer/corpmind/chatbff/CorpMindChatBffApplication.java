@@ -3,6 +3,7 @@ package org.nageoffer.corpmind.chatbff;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cloud.openfeign.EnableFeignClients;
 
 /**
  * Chat-BFF 微服务启动入口。
@@ -12,17 +13,17 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * </p>
  */
 @SpringBootApplication
-@MapperScan("org.nageoffer.corpmind.chatbff.dal.mapper")
+@EnableFeignClients
+@MapperScan("org.nageoffer.corpmind.chatbff.infrastructure.persistence.mapper")
 public class CorpMindChatBffApplication {
 
     /**
-     * JVM 入口：启动 Spring Boot 并扫描 MyBatis Mapper。
-     *
-     * @param args 命令行参数
+     * <p><b>方法职责：</b>启动 Chat-BFF（WebFlux + MyBatis + Feign + gRPC 客户端）。</p>
+     * <p><b>执行链路：</b>Spring Boot 扫描 → 注册 Mapper → 监听 HTTP。</p>
+     * <p><b>异常兜底：</b>启动失败进程退出。</p>
+     * <p><b>返回含义：</b>void。</p>
      */
     public static void main(String[] args) {
-        // @SpringBootApplication 扫描 org.nageoffer.corpmind.chatbff 及子包
-        // @MapperScan 注册 dal.mapper 下 MyBatis 接口（实体表就绪后生效）
         SpringApplication.run(CorpMindChatBffApplication.class, args);
     }
 }
