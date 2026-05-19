@@ -5,13 +5,11 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /**
- * Ingestion-Orch 微服务启动入口。
- * <p>
- * 职责：接收文档上传与入库任务创建请求，将任务编排消息投递到 Redis Stream（或后续 MQ），
- * 由下游解析/切片/向量化 Worker 异步消费。
- * </p>
+ * 入库编排（Ingestion-Orch）微服务启动入口。
+ * <p>受理文档上传与任务创建，向 Redis Stream 等通道投递消息，由 Ingestion-Worker 异步完成解析与索引。</p>
  */
 @SpringBootApplication
+@MapperScan("org.nageoffer.corpmind.ingestionorch.infrastructure.persistence.mapper")
 public class CorpMindIngestionOrchApplication {
 
     /**

@@ -9,7 +9,7 @@ spring:
     name: corpmind-service-chat-bff
   cloud:
     nacos:
-      server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+      server-addr: ${NACOS_SERVER_ADDR:192.168.135.229:8848}
       discovery:
         namespace: ${NACOS_NAMESPACE:public}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
@@ -20,9 +20,9 @@ spring:
   main:
     web-application-type: reactive
   datasource:
-    url: ${CORPMIND_PG_URL:jdbc:postgresql://localhost:5432/corpmind}
-    username: ${CORPMIND_PG_USERNAME:corpmind}
-    password: ${CORPMIND_PG_PASSWORD:corpmind}
+    url: ${CORPMIND_PG_URL:jdbc:postgresql://192.168.135.229:5432/corpmind}
+    username: ${CORPMIND_PG_USERNAME:postgres}
+    password: ${CORPMIND_PG_PASSWORD:root}
     driver-class-name: org.postgresql.Driver
   data:
     redis:
@@ -31,6 +31,7 @@ spring:
       database: 0
       repositories:
         enabled: false
+      password: 123456
 
 mybatis-plus:
   configuration:

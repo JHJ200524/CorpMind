@@ -76,7 +76,7 @@ corpmind:
         - id: ingestion-orch-route
           route-key: ingestion-orch
           uri: lb://corpmind-service-ingestion-orch
-          paths: [/api/ingestion/**, /api/v1/knowledge-bases/*/documents/upload, /api/v1/knowledge-bases/*/documents/batch-upload]
+          paths: [/api/v1/ingestion/tasks, /api/v1/ingestion/tasks/**, /api/v1/knowledge-bases/*/documents/upload]
           gray-enabled: true
         - id: chat-bff-route
           route-key: chat-bff

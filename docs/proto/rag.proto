@@ -1,77 +1,58 @@
 syntax = "proto3";
 
-/**
- * CorpMind 跨服务 RAG 通用gRPC协议
- * 作用：Java服务(BFF/控制面) <-> Python AI服务 通信契约
- * 核心服务：AgentRuntime(对话)、Retrieval(检索)、Auth(鉴权)
- */
 package corpmind.rag.v1;
 
-// Java代码生成配置
 option java_multiple_files = true;
 option java_package = "org.nageoffer.corpmind.proto.rag.v1";
 option java_outer_classname = "RagProto";
 
-// 依赖谷歌基础类型
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "google/protobuf/wrappers.proto";
 
-// ------------------------------ 核心服务定义 ------------------------------
-/** AI智能体运行时服务（Chat-BFF → Agent-Runtime调用） */
+// Shared gRPC contract between Java control-plane services and Python AI services.
+// v1 keeps only AuthService, AgentRuntimeService, and RetrievalService.
+
 service AgentRuntimeService {
-  // 流式对话（核心接口：打字机输出）
   rpc StreamChat(ChatRequest) returns (stream ChatStreamEvent);
-  // 非流式完整对话（一次性返回结果）
   rpc CompleteChat(ChatRequest) returns (ChatResponse);
-  // 查询会话详情
   rpc GetSession(GetSessionRequest) returns (AgentSession);
-  // 删除会话
   rpc DeleteSession(DeleteSessionRequest) returns (DeleteSessionResponse);
 }
 
-/** 知识库检索服务（RAG核心：向量/关键词检索） */
 service RetrievalService {
   rpc Search(RetrievalRequest) returns (RetrievalResponse);
 }
 
-/** 内部鉴权服务（Token合法性校验） */
 service AuthService {
   rpc IntrospectAccessToken(IntrospectAccessTokenRequest) returns (IntrospectAccessTokenResponse);
 }
 
-// ------------------------------ 公共上下文结构体 ------------------------------
-/** 请求公共上下文：全链路追踪+鉴权+请求头 */
 message RequestContext {
-  TraceContext trace = 1;     // 链路追踪信息
-  AuthContext auth = 2;       // 鉴权信息
-  string source_service = 3;   // 来源服务标识
-  map<string, string> headers = 4; // 自定义请求头
+  TraceContext trace = 1;
+  AuthContext auth = 2;
+  string source_service = 3;
+  map<string, string> headers = 4;
 }
 
-/** 链路追踪上下文（日志/排错用） */
 message TraceContext {
-  string trace_id = 1;        // 全链路ID
-  string span_id = 2;          // 跨度ID
-  string parent_span_id = 3;   // 父跨度ID
-  string request_id = 4;       // 请求唯一ID
+  string trace_id = 1;
+  string span_id = 2;
+  string parent_span_id = 3;
+  string request_id = 4;
 }
 
-/** 鉴权上下文（用户/域/权限） */
 message AuthContext {
-  string domain_id = 1;        // 域ID
-  string user_id = 2;          // 用户ID
-  repeated string roles = 3;   // 角色列表
-  string access_token = 4;     // 访问令牌
+  string domain_id = 1;
+  string user_id = 2;
+  repeated string roles = 3;
+  string access_token = 4;
 }
 
-// ------------------------------ 鉴权相关结构体 ------------------------------
-/** Token校验请求 */
 message IntrospectAccessTokenRequest {
-  string access_token = 1;     // 待校验Token
+  string access_token = 1;
 }
 
-/** 用户身份信息 */
 message AuthPrincipal {
   string user_id = 1;
   string username = 2;
@@ -83,94 +64,81 @@ message AuthPrincipal {
   string jti = 8;
 }
 
-/** Token校验响应 */
 message IntrospectAccessTokenResponse {
-  bool active = 1;             // Token是否有效
-  string error_code = 2;       // 错误码
-  string error_message = 3;    // 错误信息
-  AuthPrincipal principal = 4; // 用户身份
+  bool active = 1;
+  string error_code = 2;
+  string error_message = 3;
+  AuthPrincipal principal = 4;
 }
 
-// ------------------------------ 对话核心消息 ------------------------------
-/** 对话请求（Chat-BFF → Agent-Runtime） */
 message ChatRequest {
-  RequestContext context = 1;  // 公共上下文
-  string query = 2;            // 用户问题
-  int64 kb_id = 3;             // 知识库ID
-  google.protobuf.Int64Value session_id = 4; // 会话ID（多轮对话）
-  bool stream = 5;             // 是否开启流式输出
-  uint32 top_k = 6;            // 检索返回条数
-  double retrieval_threshold = 7; // 检索分数阈值
-  bool enable_rewrite = 8;     // 是否开启查询改写
-  bool enable_rerank = 9;      // 是否开启重排序
-  bool enable_agent = 10;      // 是否开启智能体/工具调用
-  google.protobuf.Struct metadata = 11; // 扩展元数据
-  google.protobuf.Int64Value turn_id = 12; // 对话轮次ID
+  RequestContext context = 1;
+  string query = 2;
+  int64 kb_id = 3;
+  google.protobuf.Int64Value session_id = 4;
+  bool stream = 5;
+  uint32 top_k = 6;
+  double retrieval_threshold = 7;
+  bool enable_rewrite = 8;
+  bool enable_rerank = 9;
+  bool enable_agent = 10;
+  google.protobuf.Struct metadata = 11;
+  google.protobuf.Int64Value turn_id = 12;
 }
 
-/** 非流式对话响应 */
 message ChatResponse {
   google.protobuf.Int64Value session_id = 1;
   google.protobuf.Int64Value turn_id = 2;
-  string answer = 3;           // 最终回答
-  repeated Citation citations = 4; // 引用片段
-  TokenUsage token_count = 5;  // Token消耗
-  int32 latency_ms = 6;        // 耗时
-  string model = 7;            // 使用模型
-  string finish_reason = 8;    // 结束原因
-  string trace_id = 9;         // 追踪ID
+  string answer = 3;
+  repeated Citation citations = 4;
+  TokenUsage token_count = 5;
+  int32 latency_ms = 6;
+  string model = 7;
+  string finish_reason = 8;
+  string trace_id = 9;
 }
 
-/** Token使用统计 */
 message TokenUsage {
-  int32 input = 1;            // 输入Token
-  int32 output = 2;           // 输出Token
+  int32 input = 1;
+  int32 output = 2;
 }
 
-// ------------------------------ 流式对话事件（服务端→BFF推送） ------------------------------
-/** 流式对话事件（AI打字机/工具调用核心载体） */
 message ChatStreamEvent {
   string trace_id = 1;
   google.protobuf.Int64Value session_id = 2;
   google.protobuf.Int64Value turn_id = 3;
-  int64 sequence = 4;          // 消息序列号（保证顺序）
+  int64 sequence = 4;
 
-  // 消息载体（同一时间仅一种类型）
   oneof payload {
-    TokenChunk token = 10;         // 文本片段（打字机）
-    CitationChunk citation = 11;   // 引用片段
-    ToolCallChunk tool_call = 12;   // 工具调用中
-    ToolResultChunk tool_result = 13; // 工具调用结果
-    ChatCompleted done = 14;       // 对话完成
-    StreamError error = 15;        // 流异常
-    StreamStarted started = 16;    // 流开始
+    TokenChunk token = 10;
+    CitationChunk citation = 11;
+    ToolCallChunk tool_call = 12;
+    ToolResultChunk tool_result = 13;
+    ChatCompleted done = 14;
+    StreamError error = 15;
+    StreamStarted started = 16;
   }
 }
 
-/** 流开始通知 */
 message StreamStarted {
   string message = 1;
 }
 
-/** 文本片段（流式输出最小单元） */
 message TokenChunk {
   string text = 1;
   int32 index = 2;
 }
 
-/** 引用片段 */
 message CitationChunk {
   Citation citation = 1;
 }
 
-/** 工具调用中 */
 message ToolCallChunk {
   string tool_call_id = 1;
   string tool_name = 2;
   string arguments_json = 3;
 }
 
-/** 工具调用结果 */
 message ToolResultChunk {
   string tool_call_id = 1;
   string tool_name = 2;
@@ -178,59 +146,49 @@ message ToolResultChunk {
   bool success = 4;
 }
 
-/** 对话完成（最终结果） */
 message ChatCompleted {
   ChatResponse response = 1;
 }
 
-/** 流错误信息 */
 message StreamError {
   string code = 1;
   string message = 2;
-  repeated FieldViolation details = 3; // 参数错误详情
-  bool retryable = 4; // 是否可重试
+  repeated FieldViolation details = 3;
+  bool retryable = 4;
 }
 
-/** 字段校验失败 */
 message FieldViolation {
   string field = 1;
   string reason = 2;
 }
 
-// ------------------------------ 会话管理 ------------------------------
-/** 查询会话请求 */
 message GetSessionRequest {
   int64 session_id = 1;
 }
 
-/** 删除会话请求 */
 message DeleteSessionRequest {
   int64 session_id = 1;
 }
 
-/** 删除会话响应 */
 message DeleteSessionResponse {
   bool deleted = 1;
 }
 
-/** 会话详情 */
 message AgentSession {
   int64 session_id = 1;
   int64 kb_id = 2;
   int64 user_id = 3;
-  string langgraph_state = 4; // 智能体状态
-  int32 ttl_seconds = 5;      // 过期时间
+  string langgraph_state = 4;
+  int32 ttl_seconds = 5;
   google.protobuf.Timestamp created_at = 6;
 }
 
-// ------------------------------ 检索服务相关 ------------------------------
-/** 检索请求 */
 message RetrievalRequest {
   RequestContext context = 1;
   string query = 2;
   repeated int64 kb_ids = 3;
   uint32 top_k = 4;
-  RetrievalType retrieval_type = 5; // 检索类型
+  RetrievalType retrieval_type = 5;
   google.protobuf.Struct filters = 6;
   bool enable_rewrite = 7;
   bool enable_rerank = 8;
@@ -238,17 +196,15 @@ message RetrievalRequest {
   google.protobuf.Int64Value session_id = 10;
 }
 
-/** 检索响应 */
 message RetrievalResponse {
   string query = 1;
   string rewritten_query = 2;
-  repeated RetrievalChunk results = 3; // 检索结果
-  FusionMethod fusion_method = 4; // 融合方式
+  repeated RetrievalChunk results = 3;
+  FusionMethod fusion_method = 4;
   int32 latency_ms = 5;
   repeated string warnings = 6;
 }
 
-/** 检索文本块 */
 message RetrievalChunk {
   int64 chunk_id = 1;
   int64 doc_id = 2;
@@ -257,16 +213,15 @@ message RetrievalChunk {
   string text = 5;
   int32 page_number = 6;
   int32 chunk_index = 7;
-  double vector_score = 8;    // 向量分数
-  double bm25_score = 9;      // 关键词分数
-  double fusion_score = 10;   // 融合分数
-  double rerank_score = 11;  // 重排序分数
-  double final_score = 12;   // 最终分数
-  BoundingBox bbox = 13;     // 坐标（PDF/图片）
+  double vector_score = 8;
+  double bm25_score = 9;
+  double fusion_score = 10;
+  double rerank_score = 11;
+  double final_score = 12;
+  BoundingBox bbox = 13;
   google.protobuf.Struct metadata = 14;
 }
 
-/** 引用信息 */
 message Citation {
   int64 doc_id = 1;
   string doc_name = 2;
@@ -277,7 +232,6 @@ message Citation {
   BoundingBox bbox = 7;
 }
 
-/** 坐标信息（文档/图片定位） */
 message BoundingBox {
   double x1 = 1;
   double y1 = 2;
@@ -285,18 +239,15 @@ message BoundingBox {
   double y2 = 4;
 }
 
-// ------------------------------ 枚举类型 ------------------------------
-/** 检索类型 */
 enum RetrievalType {
-  RETRIEVAL_TYPE_UNSPECIFIED = 0;  // 未指定
-  RETRIEVAL_TYPE_HYBRID = 1;       // 混合检索（向量+关键词）
-  RETRIEVAL_TYPE_VECTOR_ONLY = 2;   // 仅向量检索
-  RETRIEVAL_TYPE_KEYWORD_ONLY = 3;  // 仅关键词检索
+  RETRIEVAL_TYPE_UNSPECIFIED = 0;
+  RETRIEVAL_TYPE_HYBRID = 1;
+  RETRIEVAL_TYPE_VECTOR_ONLY = 2;
+  RETRIEVAL_TYPE_KEYWORD_ONLY = 3;
 }
 
-/** 结果融合方式 */
 enum FusionMethod {
-  FUSION_METHOD_UNSPECIFIED = 0; // 未指定
-  FUSION_METHOD_RRF = 1;         // 排序融合
-  FUSION_METHOD_NONE = 2;        // 不融合
+  FUSION_METHOD_UNSPECIFIED = 0;
+  FUSION_METHOD_RRF = 1;
+  FUSION_METHOD_NONE = 2;
 }

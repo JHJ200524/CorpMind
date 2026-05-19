@@ -370,11 +370,8 @@ paths:
       tags: [Ingestion]
       summary: "上传文档并创建入库任务"
       description: >
-        接收 multipart/form-data 文件上传，存储到 MinIO，创建异步入库任务。
-
-        支持格式: PDF、DOCX、PPTX、XLSX、MD、TXT、CSV、HTML、PNG、JPG。
-
-        单文件最大 50MB。
+        接收 multipart/form-data 单文件上传，存储到 MinIO，创建异步入库任务。
+        当前 v1 仅交付单文件上传闭环，不包含 ZIP 批量上传。
       operationId: "uploadDocument"
       security: [{ bearerAuth: [] }]
       parameters:
@@ -391,20 +388,6 @@ paths:
                   type: string
                   format: binary
                   description: "文档文件"
-                chunk_strategy:
-                  $ref: "#/components/schemas/ChunkStrategy"
-                chunk_size:
-                  type: integer
-                  default: 512
-                  description: "分块大小"
-                chunk_overlap:
-                  type: integer
-                  default: 50
-                  description: "分块重叠量"
-                tags:
-                  type: array
-                  items: { type: string }
-                  description: "文档标签"
       responses:
         "202":
           description: "已创建入库任务"
@@ -416,35 +399,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "413":
           description: "文件过大"
-
-  /api/v1/knowledge-bases/{kb_id}/documents/batch-upload:
-    post:
-      tags: [Ingestion]
-      summary: "批量上传文档（ZIP）"
-      description: "上传 ZIP 压缩包，解压后逐文件创建入库任务。P2 特性。"
-      operationId: "batchUploadDocuments"
-      security: [{ bearerAuth: [] }]
-      parameters:
-        - $ref: "#/components/parameters/KbId"
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [file]
-              properties:
-                file:
-                  type: string
-                  format: binary
-                  description: "ZIP 压缩包"
-      responses:
-        "202":
-          description: "已创建批量入库任务"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BatchIngestionTask"
 
   /api/v1/ingestion/tasks:
     get:
@@ -461,7 +415,7 @@ paths:
             $ref: "#/components/schemas/IngestionTaskStatus"
         - name: "kb_id"
           in: query
-          schema: { type: string, format: uuid }
+          schema: { type: integer, format: int64 }
       responses:
         "200":
           description: "分页结果"
@@ -1002,8 +956,8 @@ components:
       in: path
       required: true
       schema:
-        type: string
-        format: uuid
+        type: integer
+        format: int64
       description: "入库任务 ID"
 
     SessionId:
@@ -1364,21 +1318,18 @@ components:
     IngestionTaskStatus:
       type: string
       enum:
-        - pending
-        - parsing
-        - chunking
-        - embedding
-        - storing
-        - completed
-        - failed
-        - cancelled
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
 
     IngestionTask:
       type: object
       properties:
-        id: { type: string, format: uuid }
-        kb_id: { type: string, format: uuid }
-        doc_id: { type: string, format: uuid }
+        id: { type: integer, format: int64 }
+        kb_id: { type: integer, format: int64 }
+        doc_id: { type: integer, format: int64 }
         filename: { type: string }
         status:
           $ref: "#/components/schemas/IngestionTaskStatus"
@@ -1387,24 +1338,14 @@ components:
           minimum: 0
           maximum: 100
           description: "进度百分比"
-        current_step: { type: string }
-        chunk_count: { type: integer }
+        source_name: { type: string }
+        object_key: { type: string }
+        document_type: { type: string }
         error_message: { type: string }
-        created_by: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
-        completed_at: { type: string, format: date-time }
-
-    BatchIngestionTask:
-      type: object
-      properties:
-        batch_task_id: { type: string, format: uuid }
-        kb_id: { type: string, format: uuid }
-        total_files: { type: integer }
-        sub_tasks:
-          type: array
-          items:
-            $ref: "#/components/schemas/IngestionTask"
-        status: { type: string, enum: [processing, partially_completed, completed, failed] }
+        updated_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
 
     PaginatedIngestionTask:
       allOf:
