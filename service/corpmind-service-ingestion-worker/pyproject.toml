@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "corpmind-service-ingestion-worker"
+version = "0.1.0"
+description = "CorpMind Ingestion Worker skeleton"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "httpx>=0.27,<1.0",
+    "minio>=7.2,<8.0",
+    "psycopg[binary]>=3.2,<4.0",
+    "pydantic-settings>=2.3,<3.0",
+    "pypdf>=5.0,<6.0",
+    "python-docx>=1.1,<2.0",
+    "redis>=5.0,<6.0",
+    "uvicorn>=0.30,<1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2,<9.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.poetry]
+package-mode = false

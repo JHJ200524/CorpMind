@@ -605,7 +605,7 @@ paths:
     post:
       tags: [Retrieval]
       summary: "混合检索"
-      description: "执行向量检索 + BM25 关键词检索 + RRF 融合 + Cross-Encoder Rerank。"
+      description: "执行向量检索 + BM25 关键词检索 + RRF 融合 + Cross-Encoder Rerank，并在降级时返回 warnings。"
       operationId: "hybridSearch"
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -670,7 +670,7 @@ paths:
     post:
       tags: [LLM]
       summary: "LLM Chat Completions（代理）"
-      description: "统一 LLM 调用接口，根据路由策略分发到本地 Ollama / OpenAI / DeepSeek。兼容 OpenAI Chat Completions 格式。"
+      description: "统一 LLM 调用接口，根据路由策略分发到本地 Ollama / OpenAI / DeepSeek。stream=false 返回 JSON；stream=true 返回 OpenAI-compatible SSE（data: chunk，结束为 data: [DONE]）。"
       operationId: "llmChatCompletions"
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -681,11 +681,14 @@ paths:
               $ref: "#/components/schemas/LLMChatRequest"
       responses:
         "200":
-          description: "LLM 响应"
+          description: "LLM 响应；stream=true 时为 text/event-stream"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/LLMChatResponse"
+            text/event-stream:
+              schema:
+                type: string
 
   /api/v1/llm/embeddings:
     post:
@@ -707,6 +710,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LLMEmbeddingResponse"
+
+  /api/v1/llm/rewrite:
+    post:
+      tags: [LLM]
+      summary: "查询改写"
+      description: "为 Retrieval-Svc 提供面向检索的 query rewrite。"
+      operationId: "llmRewrite"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewriteRequest"
+      responses:
+        "200":
+          description: "改写结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewriteResponse"
+
+  /api/v1/llm/rerank:
+    post:
+      tags: [LLM]
+      summary: "候选片段重排"
+      description: "为 Retrieval-Svc 提供候选 chunk rerank。"
+      operationId: "llmRerank"
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RerankRequest"
+      responses:
+        "200":
+          description: "重排结果"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RerankResponse"
 
   /api/v1/llm/models:
     get:
@@ -1610,6 +1655,10 @@ components:
             $ref: "#/components/schemas/RetrievalChunk"
         fusion_method: { type: string, description: "RRF" }
         latency_ms: { type: integer }
+        warnings:
+          type: array
+          items: { type: string }
+          description: "降级或上游异常告警"
 
     RetrievalChunk:
       type: object
@@ -1744,6 +1793,70 @@ components:
           properties:
             prompt_tokens: { type: integer }
             total_tokens: { type: integer }
+
+    RewriteRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        conversation_id:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
+    RewriteResponse:
+      type: object
+      properties:
+        query: { type: string }
+        rewritten_query: { type: string }
+        changed: { type: boolean }
+        provider: { type: string, enum: [ollama, openai, deepseek] }
+        model: { type: string }
+        metadata:
+          type: object
+          additionalProperties: true
+
+    RerankCandidate:
+      type: object
+      required: [chunk_id, text]
+      properties:
+        chunk_id: { type: string }
+        text:
+          type: string
+          minLength: 1
+        metadata:
+          type: object
+          additionalProperties: true
+
+    RerankRequest:
+      type: object
+      required: [query, candidates]
+      properties:
+        query:
+          type: string
+          minLength: 1
+        candidates:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/RerankCandidate"
+
+    RerankResponse:
+      type: object
+      properties:
+        provider: { type: string, enum: [ollama, openai, deepseek] }
+        model: { type: string }
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              chunk_id: { type: string }
+              score: { type: number }
 
     # ---- Feedback ----
     FeedbackSubmitRequest:

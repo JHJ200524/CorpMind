@@ -1,0 +1,1 @@
+"""CorpMind Ingestion Worker package."""

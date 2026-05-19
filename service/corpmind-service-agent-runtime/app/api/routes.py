@@ -12,6 +12,7 @@ from app.contracts.schemas import AgentSession, ChatRequest, ChatResponse
 from app.core.dependencies import get_agent_runtime_service, get_request_context
 from app.core.trace import RequestContext
 
+# 无 prefix：路径与 OpenAPI 完整路径一致（/api/v1/...）
 router = APIRouter()
 
 

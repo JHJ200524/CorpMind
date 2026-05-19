@@ -1,0 +1,69 @@
+server:
+  port: 8083
+
+spring:
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml?group=${NACOS_GROUP:DEFAULT_GROUP}
+  application:
+    name: corpmind-service-auth
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:192.168.135.229:8848}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:public}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        metadata:
+          grpc.port: ${CORPMIND_AUTH_GRPC_PORT:9083}
+      config:
+        namespace: ${NACOS_NAMESPACE:public}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml
+  main:
+    web-application-type: reactive
+  datasource:
+    url: ${CORPMIND_PG_URL:jdbc:postgresql://192.168.135.229:5432/corpmind}
+    username: ${CORPMIND_PG_USERNAME:postgres}
+    password: ${CORPMIND_PG_PASSWORD:root}
+    driver-class-name: org.postgresql.Driver
+  data:
+    redis:
+      host: ${CORPMIND_REDIS_HOST:192.168.135.229}
+      port: ${CORPMIND_REDIS_PORT:6379}
+      database: ${CORPMIND_AUTH_REDIS_DB:2}
+      repositories:
+        enabled: false
+      password: 123456
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+corpmind:
+  auth:
+    default-domain-id: ${CORPMIND_AUTH_DEFAULT_DOMAIN_ID:1}
+    jwt:
+      issuer: ${CORPMIND_AUTH_JWT_ISSUER:corpmind-service-auth}
+      secret: ${CORPMIND_AUTH_JWT_SECRET:replace-with-at-least-32-byte-jwt-secret}
+      access-token-ttl: ${CORPMIND_AUTH_ACCESS_TOKEN_TTL:PT2H}
+    refresh-token:
+      ttl: ${CORPMIND_AUTH_REFRESH_TOKEN_TTL:P30D}
+      default-client-id: ${CORPMIND_AUTH_DEFAULT_CLIENT_ID:corpmind-web}
+      default-device-id: ${CORPMIND_AUTH_DEFAULT_DEVICE_ID:default-device}
+    grpc:
+      port: ${CORPMIND_AUTH_GRPC_PORT:9083}
+
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      application: ${spring.application.name}

@@ -1,0 +1,1 @@
+"""CorpMind Retrieval Service package."""
